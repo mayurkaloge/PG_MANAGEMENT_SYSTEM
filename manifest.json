@@ -1,0 +1,14 @@
+{
+  "name": "PG Manager",
+  "short_name": "PG Manager",
+  "description": "Smart PG management: rent with UPI, meals, complaints, staff, and locked history.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f9fc",
+  "theme_color": "#2f7d6d",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

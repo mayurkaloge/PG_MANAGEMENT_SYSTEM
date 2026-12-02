@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PG Manager</title>
+<meta name="theme-color" content="#2f7d6d">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="description" content="Smart PG management: UPI rent straight to the owner, meals, complaints, staff, P&L, and a locked history of every change.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="app-header">
+  <div class="row1">
+    <h1 id="pgTitle">PG Manager<small>records from what actually happens</small></h1>
+    <button class="iconbtn" id="themeBtn" title="Toggle dark mode" aria-label="Toggle dark mode">◐</button>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Sections"></nav>
+</header>
+<main id="view"></main>
+<footer class="credits">Phase 1 · data stays in this browser · export backups from Settings</footer>
+<div id="toast" role="status"></div>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
