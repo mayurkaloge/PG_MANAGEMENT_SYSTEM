@@ -23,6 +23,8 @@ const crypto = require("crypto");
 
 const intents = require("./intents");
 const charts = require("./charts");
+const pipeline = require("./pipeline");
+const ocr = require("./ocr");
 const { makeStore } = require("./store");
 const { makeMeta } = require("./meta");
 
@@ -130,8 +132,17 @@ async function handleMessage(parsed, deps) {
       const photoPath = bed.room_id + "/" + month + "/" + mediaId;
       const downloaded = await meta.downloadMedia(mediaId);
       await store.uploadPhoto(photoPath, downloaded.bytes, downloaded.mimeType);
-      await store.insertReadingIntake(bed.room_id, month, photoPath);
-      return { reply: intents.meterPhotoReply(), dbCalls };
+      const intake = await store.insertReadingIntake(bed.room_id, month, photoPath);
+      /* D4 pipeline: OCR extraction + validation gates. Runs inline in the
+         webhook (a photo is small; the provider call is the latency), and a
+         failure degrades to the intake state — the reading stays submitted,
+         the tenant's reply is honest either way. */
+      let outcome = null;
+      if (deps.ocrProvider) {
+        dbCalls.push("getRoomReadings", "updateReadingProcessed");
+        outcome = await pipeline.processReading(deps, intake, downloaded.bytes, downloaded.mimeType);
+      }
+      return { reply: intents.meterPhotoReply(outcome), dbCalls };
     }
 
     case "menu": {
@@ -283,6 +294,14 @@ function makeApp(env, overrides) {
   const meta = o.meta || makeMeta(env, o.fetchImpl);
   const now = o.now || (() => new Date());
 
+  /* D4 OCR provider: wired only when its environment is present. Without
+     it the pipeline degrades to D3 intake (photo stored, reading stays
+     submitted for manual entry) — never a guessed value. */
+  let ocrProvider = null;
+  if (env.OCR_PROVIDER_URL && env.OCR_API_KEY) {
+    ocrProvider = o.ocrProvider || ocr.defaultProvider(env, o.fetchImpl);
+  }
+
   /* Storage upload for meter photos (the private meter-photos bucket
      from D1). Uses the service-role key — the photo is evidence read
      back later by reviewers, never by tenants directly. */
@@ -302,7 +321,7 @@ function makeApp(env, overrides) {
     };
   }
 
-  const deps = { store, meta, now };
+  const deps = { store, meta, now, ocrProvider };
 
   async function handler(req, res) {
     if (req.method === "GET" && req.url === "/healthz") {

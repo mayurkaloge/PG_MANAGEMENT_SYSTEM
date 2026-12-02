@@ -138,6 +138,44 @@ function makeStore(env, fetchImpl) {
       return rows && rows[0] ? rows[0] : null;
     },
 
+    /* ---------- meter pipeline (D4): extraction, gates, charge pass ---------- */
+    /* The room's reading history for the jump gate and prev lookup. */
+    async getRoomReadings(roomId) {
+      return select("readings", { room_id: "eq." + roomId, order: "month.asc" });
+    },
+
+    /* The pipeline's verdict write: extracted digits, confidence, and the
+       gate outcome — verified or flagged (guard_reading_status still backs
+       the charged transition server-side). */
+    async updateReadingProcessed(readingId, r) {
+      const rows = await rest("PATCH", "/rest/v1/readings?id=eq." + readingId,
+        {
+          extracted_value: r.extractedValue,
+          confidence: r.confidence,
+          prev: r.prev,
+          curr: r.curr,
+          status: r.verdict,
+          gate_results: r.gateResults,
+        },
+        { headers: {
+          "apikey": cfg.serviceRoleKey,
+          "Authorization": "Bearer " + cfg.serviceRoleKey,
+          "Content-Type": "application/json",
+          "Prefer": "return=representation",
+        } });
+      return rows && rows[0] ? rows[0] : null;
+    },
+
+    /* Charge pass inputs and the audited charge RPC (which also moves
+       verified → charged and posts per-head line items). */
+    async getVerifiedReadings() {
+      return select("readings", { status: "eq.verified" });
+    },
+    async postReadingCharges(readingId) {
+      const n = await rpc("post_reading_charges", { p_reading_id: readingId });
+      return Number(n) || 0;
+    },
+
     /* ---------- meals intents ---------- */
     async getMenuForDay(day) {
       const rows = await select("meals_menu", { day: "eq." + day });
