@@ -9,7 +9,11 @@ const path = require("path");
 const ROOT = path.join(__dirname, "..");
 const files = ["index.html", "manifest.json", "sw.js", "app.css"].concat(
   fs.readdirSync(ROOT).filter((f) => f.endsWith(".js")),
-  ["dev/stub-server.js", "test/d2.test.mjs", "test/lint.js"].concat(
+  ["dev/stub-server.js", "test/d2.test.mjs", "test/d3.test.mjs", "test/lint.js"].concat(
+    (function () {
+      try { return fs.readdirSync(path.join(ROOT, "whatsapp")).filter((f) => f.endsWith(".js")).map((f) => "whatsapp/" + f); }
+      catch (_) { return []; }
+    })(),
     fs.readdirSync(path.join(ROOT, "supabase", "migrations")).map((f) => "supabase/migrations/" + f),
   ),
 );
