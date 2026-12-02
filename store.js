@@ -1,15 +1,22 @@
-/* PG Manager — data layer.
-   All data lives in one localStorage blob ("pgm-db-v1").
-   LOCKED HISTORY: every mutation appends a snapshot to db.audit before saving.
-   Audit entries are never edited or removed by the app; edits add new entries. */
+/* PG Manager V2 — data layer.
+   The MVP kept everything in one localStorage blob read-modify-written on every
+   mutation (pgm-db-v1); two devices overwrote each other silently. D2 moves the
+   truth to the shared Supabase Postgres (D1 schema + RLS):
+     * `db` is an in-memory cache shaped exactly like the MVP's blob, so the
+       MVP's views and domain helpers work unchanged.
+     * every mutation is a per-row server write (api.js) with the row's
+       loaded updated_at as a concurrency token — a stale save is rejected,
+       never silently overwritten.
+     * audit is written by server triggers with the real actor's id; the client
+       never writes audit rows.
+     * payments and waiver approvals run through the D1 audited RPCs.
+   `startLiveSync` polls for other sessions' changes and re-renders. */
 "use strict";
-
-const DB_KEY = "pgm-db-v1";
-const ACTOR = "Owner";
 
 /* ---------- helpers ---------- */
 function uid(prefix) {
-  return prefix + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  // Local-only ids for optimistic rendering before the server assigns a uuid.
+  return "tmp_" + prefix + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 function todayISO() {
   const d = new Date();
@@ -54,12 +61,12 @@ function esc(s) {
   }[c]));
 }
 
-/* ---------- db ---------- */
+/* ---------- db (in-memory cache of the server) ---------- */
 let db = null;
 
 function blankDB() {
   return {
-    version: 1,
+    version: 2,
     settings: {
       pgName: "My PG",
       ownerName: "",
@@ -76,6 +83,7 @@ function blankDB() {
     rent: [],
     receipts: [],
     readings: [],
+    charges: [],
     mealsMenu: [],
     mealBookings: [],
     mealPasses: [],
@@ -88,65 +96,132 @@ function blankDB() {
   };
 }
 
-function loadDB() {
+/* The logged-in profile decides what this session reaches; the database's RLS
+   is the real enforcement (boundary invariant), this only aims the UI. */
+function currentProfile() { return api.cachedProfile(); }
+function myTenantId() {
+  const p = currentProfile();
+  return p && p.role === "tenant" ? p.tenantId : null;
+}
+
+/* Standard failure surface for a save the server refused: visible toast,
+   console detail, and a resync so the cache cannot drift from the server. */
+function saveError(err) {
+  console.error("Save failed:", err);
+  toast(err && err.message ? err.message : "Could not save — please try again.");
+  refreshFromServer();
+}
+
+async function loadFromServer() {
+  const data = await api.fetchAll();
+  db = Object.assign(blankDB(), data);
+  if (!db.settings) db.settings = blankDB().settings;
+}
+
+async function refreshFromServer() {
   try {
-    const raw = localStorage.getItem(DB_KEY);
-    if (raw) {
-      db = Object.assign(blankDB(), JSON.parse(raw));
-      return true;
-    }
+    const data = await api.fetchAll();
+    Object.assign(db, data);
+    if (!db.settings) db.settings = blankDB().settings;
+    api.markSynced(db);
+    // never re-render under an open form — unsaved work stays on screen
+    if (!document.querySelector(".overlay")) render();
   } catch (err) {
-    console.error("Could not read saved data, starting fresh:", err);
+    console.error("Refresh failed:", err);
+    toast("Lost contact with the server — retrying.");
   }
-  db = blankDB();
-  return false;
 }
 
-function saveDB() {
-  localStorage.setItem(DB_KEY, JSON.stringify(db));
-}
-
-/* Append to the locked history. Never call this with a mutation you don't save. */
-function audit(entity, entityId, action, summary, data) {
-  db.audit.push({
-    seq: db.audit.length + 1,
-    ts: nowISO(),
-    actor: ACTOR,
-    entity,
-    entityId,
-    action, // create | update | delete | payment | approval | note
-    summary,
-    data: data === undefined ? null : JSON.parse(JSON.stringify(data)),
-  });
+function startLiveSync() {
+  api.startSync((data, meta) => {
+    Object.assign(db, data);
+    if (!db.settings) db.settings = blankDB().settings;
+    if (!meta.first && !document.querySelector(".overlay")) render();
+  }, 5000);
 }
 
 /**
  * Single mutation entry point for entity CRUD.
  * collection: db key; record: full new record.
- * action: create | delete | anything else (replaces the existing record —
- * updates, payments, approvals and notes all write a new version of the record).
+ * action: create | delete | anything else (replaces the existing record).
+ * The local cache mutates immediately (optimistic UI); the server write
+ * follows and replaces the local row with the server's version. Returns a
+ * promise — call sites attach .catch(saveError).
  */
 function commitRecord(collection, record, action, label) {
+  label; // audit summaries are written by the server trigger with the real actor
   const coll = db[collection];
-  const rec = JSON.parse(JSON.stringify(record));
   if (action === "create") {
-    coll.push(rec);
-  } else if (action === "delete") {
-    const i = coll.findIndex((r) => r.id === rec.id);
-    if (i < 0) throw new Error("Record not found: " + rec.id);
-    coll.splice(i, 1);
-  } else {
-    const i = coll.findIndex((r) => r.id === rec.id);
-    if (i < 0) throw new Error("Record not found: " + rec.id);
-    coll[i] = rec;
+    const temp = Object.assign({}, record, { id: record.id || uid(collection) });
+    coll.push(temp);
+    return api.insertRow(collection, temp).then((saved) => {
+      const i = coll.findIndex((r) => r.id === temp.id);
+      if (i >= 0) coll[i] = saved;
+      return saved;
+    });
   }
-  audit(collection, rec.id, action, label, rec);
-  saveDB();
+  if (action === "delete") {
+    const i = coll.findIndex((r) => r.id === record.id);
+    if (i < 0) return Promise.reject(new Error("Record not found: " + record.id));
+    const removed = coll.splice(i, 1)[0];
+    return api.deleteRow(collection, record.id).catch((err) => {
+      coll.push(removed); // undo the optimistic delete
+      throw err;
+    });
+  }
+  // update — the record carries the updated_at this session loaded
+  const i = coll.findIndex((r) => r.id === record.id);
+  if (i < 0) return Promise.reject(new Error("Record not found: " + record.id));
+  const prev = coll[i];
+  coll[i] = Object.assign({}, record, { id: record.id });
+  return api.updateRow(collection, coll[i]).then((saved) => {
+    if (saved) coll[i] = saved;
+    return saved;
+  }).catch((err) => {
+    coll[i] = prev; // undo the optimistic edit; refresh shows the server truth
+    throw err;
+  });
 }
 
-function logAction(entity, entityId, action, summary, data) {
-  audit(entity, entityId, action, summary, data);
-  saveDB();
+/* The MVP's client-side audit() and logAction() are gone: server triggers
+   append every mutation with the real actor (D1). Nothing for the client to
+   write here — settings edits are the only untracked op and are harmless. */
+function logAction() { /* server-owned audit trail */ }
+
+/* Fire-and-forget save surface for views: optimistic UI first, and a server
+   failure surfaces as a toast + resync — never a silent loss. */
+function handleSaveError(err) {
+  if (err && err.name === "ConflictError") conflictPrompt();
+  else saveError(err);
+}
+function save(collection, record, action, label) {
+  return commitRecord(collection, record, action, label).catch(handleSaveError);
+}
+
+/* Settings singleton: update the row, inserting it on a fresh project. */
+function saveSettings(patch) {
+  const next = Object.assign({}, db.settings, patch);
+  return api.saveSettingsRow(Object.assign({ id: 1 }, next)).then((saved) => {
+    db.settings = Object.assign({}, next, saved);
+    return refreshFromServer();
+  });
+}
+
+/* Audit rows carry the actor's auth id; history screens show a readable name. */
+function actorLabel(actorId) {
+  const p = api.cachedProfile();
+  if (p && p.userId === actorId) return p.role + " (you)";
+  return actorId || "system";
+}
+
+/* Conflicting save: tell the user plainly, never overwrite. */
+function conflictPrompt() {
+  infoModal("Changed elsewhere", h(
+    '<div><p>Another session saved a new version of this record while you were working. ' +
+    'Your change was <b>not</b> applied and nothing was overwritten.</p>' +
+    '<p class="sub">Refresh is loading the latest data — open the record again to reapply your change.</p></div>'
+  ));
+  refreshFromServer();
 }
 
 function byId(collection, id) {
@@ -181,7 +256,10 @@ function occupancy() {
   return { total, used, pct: total ? Math.round((used / total) * 100) : 0 };
 }
 
-/* Rent record for tenant+month, created on demand from the bed rent. */
+/* Rent record for tenant+month. Views call this at render time; the bootstrap
+   (`ensureMonthRecords` at load) created the server rows already, so this is a
+   cache lookup. If the row is genuinely missing (new tenant), it is created —
+   the server's unique (tenant, month) constraint keeps it single. */
 function ensureRentRecord(tenantId, month) {
   const mk = month || thisMonth();
   let rec = db.rent.find((r) => r.tenantId === tenantId && r.month === mk);
@@ -190,7 +268,6 @@ function ensureRentRecord(tenantId, month) {
   if (!tenant) return null;
   const bed = tenant.bedId ? byId("beds", tenant.bedId) : null;
   rec = {
-    id: uid("rent"),
     tenantId,
     month: mk,
     due: bedRent(bed),
@@ -204,9 +281,7 @@ function ensureRentRecord(tenantId, month) {
     waiverNote: "",
     notes: "",
   };
-  db.rent.push(rec);
-  audit("rent", rec.id, "create", "Rent generated for " + (tenant.name || "tenant") + " · " + fmtMonth(mk) + " · " + fmtINR(rec.due), rec);
-  saveDB();
+  commitRecord("rent", rec, "create", "Rent generated for " + (tenant.name || "tenant")).catch(saveError);
   return rec;
 }
 function ensureMonthRecords(month) {
@@ -222,10 +297,6 @@ function rentBalance(rec) {
 }
 function isOverdue(rec) {
   return rec.status !== "paid" && rentBalance(rec) > 0 && rec.dueDate < todayISO();
-}
-function nextReceiptNo() {
-  const max = db.receipts.reduce((m, r) => Math.max(m, Number(String(r.no).replace(/\D/g, "")) || 0), 0);
-  return "RCP-" + String(max + 1).padStart(4, "0");
 }
 
 function upiLink(rec) {
@@ -247,6 +318,23 @@ function electricityBill(reading) {
   const room = byId("rooms", reading.roomId);
   const occupants = room ? bedsOfRoom(room.id).filter((b) => tenantByBed(b.id)).length : 0;
   return { units, amount, occupants, perHead: occupants ? Math.ceil(amount / occupants) : amount };
+}
+
+/* ---------- the audited money paths (D1 functions) ---------- */
+/* Payment + receipt in one server transaction; the receipt number is issued
+   by the server sequence. Returns the receipt id. */
+function recordPayment(rentId, amount, method, paidOn, note) {
+  return api.rpc("record_payment", {
+    p_rent_id: rentId, p_amount: amount, p_method: method,
+    p_paid_on: paidOn, p_note: note || "",
+  }).then((receiptId) => refreshFromServer().then(() => receiptId));
+}
+
+/* Owner-only waiver decision through the security-definer function. */
+function approveWaiverRpc(rentId, approve, note) {
+  return api.rpc("approve_waiver", {
+    p_rent_id: rentId, p_approve: approve, p_note: note || "",
+  }).then(() => refreshFromServer());
 }
 
 /* ---------- digest (daily owner alerts) ---------- */
@@ -274,183 +362,23 @@ function buildDigest() {
   const pendingWaivers = db.rent.filter((r) => r.waiverStatus === "pending");
   if (pendingWaivers.length) out.push({ sev: "warn", label: pendingWaivers.length + " discount/waiver request" + (pendingWaivers.length > 1 ? "s" : "") + " awaiting approval", tab: "rent" });
 
+  const flaggedReadings = db.readings.filter((r) => r.status === "flagged");
+  if (flaggedReadings.length) out.push({ sev: "warn", label: flaggedReadings.length + " meter reading" + (flaggedReadings.length > 1 ? "s" : "") + " flagged for review", tab: "electricity" });
+
   const unverified = activeTenants().filter((t) => t.aadhaarStatus !== "verified" || t.policeStatus !== "verified");
   if (unverified.length) out.push({ sev: "warn", label: unverified.length + " tenant" + (unverified.length > 1 ? "s" : "") + " with pending verification (Aadhaar/police)", tab: "tenants" });
 
+  /* V2: real tenancy state replaces the MVP's audit-string matching. */
   const dayAgo = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-  const moves = db.audit.filter((a) => a.ts >= dayAgo && (a.action === "create" || a.summary) && a.entity === "tenants");
-  const moveIns = moves.filter((a) => a.action === "create").length;
-  const moveOuts = moves.filter((a) => a.summary && a.summary.indexOf("checked out") >= 0).length;
+  const moveIns = db.tenants.filter((t) => t.status === "active" && t.joinedOn && new Date(t.joinedOn + "T00:00:00").toISOString() >= dayAgo).length;
+  const moveOuts = db.tenants.filter((t) => t.status === "checked_out" && t.checkedOutOn && new Date(t.checkedOutOn + "T00:00:00").toISOString() >= dayAgo).length;
   if (moveIns) out.push({ sev: "good", label: moveIns + " move-in" + (moveIns > 1 ? "s" : "") + " in last 24h", tab: "tenants" });
   if (moveOuts) out.push({ sev: "good", label: moveOuts + " move-out" + (moveOuts > 1 ? "s" : "") + " in last 24h", tab: "tenants" });
 
   return out;
 }
 
-/* ---------- demo data ---------- */
-function loadDemoData() {
-  db = blankDB();
-  Object.assign(db.settings, {
-    pgName: "Sunrise Residency PG",
-    ownerName: "Demo Owner",
-    ownerVpa: "demoowner@upi",
-    elecRate: 10,
-    mealPrice: 80,
-  });
-
-  const prop = { id: uid("prop"), name: "Sunrise Residency PG", address: "12, 3rd Cross, Indiranagar, Bengaluru", notes: "" };
-  db.properties.push(prop);
-  audit("properties", prop.id, "create", "Property added: " + prop.name, prop);
-
-  const roomDefs = [
-    { name: "Room 101 · Ground", rent: 7500, beds: ["1A", "1B", "1C"] },
-    { name: "Room 102 · Ground", rent: 7000, beds: ["2A", "2B"] },
-    { name: "Room 201 · First", rent: 8500, beds: ["3A", "3B"] },
-  ];
-  roomDefs.forEach((rd, ri) => {
-    const room = { id: uid("room"), propId: prop.id, name: rd.name, rent: rd.rent };
-    db.rooms.push(room);
-    audit("rooms", room.id, "create", "Room added: " + room.name, room);
-    rd.beds.forEach((bl) => {
-      const bed = { id: uid("bed"), roomId: room.id, label: bl, status: "vacant", rent: rd.rent };
-      db.beds.push(bed);
-      audit("beds", bed.id, "create", "Bed added: " + bl + " in " + room.name, bed);
-    });
-  });
-
-  const mkTenant = (name, phone, bedLabel, joined, aadhaar, police) => {
-    const bed = db.beds.find((b) => b.label === bedLabel);
-    bed.status = "occupied";
-    const t = {
-      id: uid("ten"), name, phone, bedId: bed.id,
-      joinedOn: joined, status: "active",
-      aadhaarStatus: aadhaar, policeStatus: police,
-      aadhaarRef: aadhaar === "verified" ? "eKYC ref " + Math.random().toString(36).slice(2, 8).toUpperCase() : "",
-      policeRef: police === "verified" ? "PV ref " + Math.random().toString(36).slice(2, 8).toUpperCase() : "",
-      notes: "",
-    };
-    db.tenants.push(t);
-    audit("tenants", t.id, "create", "Tenant moved in: " + name + " (bed " + bedLabel + ")", t);
-    return t;
-  };
-  const today = todayISO();
-  const ago = (n) => monthKey(today) + "-" + String(Math.max(1, new Date().getDate() - n)).padStart(2, "0");
-  mkTenant("Rahul Verma", "9876500011", "1A", ago(120), "verified", "verified");
-  mkTenant("Sana Sheikh", "9876500012", "1B", ago(60), "verified", "submitted");
-  mkTenant("Arjun Nair", "9876500013", "2A", ago(30), "submitted", "pending");
-  mkTenant("Meera Iyer", "9876500014", "3A", ago(10), "pending", "pending");
-
-  // rent history: last month all paid, this month mixed
-  const lastMk = monthKey(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 15));
-  db.tenants.forEach((t) => {
-    const bed = byId("beds", t.bedId);
-    const past = {
-      id: uid("rent"), tenantId: t.id, month: lastMk, due: bedRent(bed), paidAmount: bedRent(bed),
-      status: "paid", dueDate: lastMk + "-05", paidOn: lastMk + "-04", method: "UPI", waiverStatus: "none",
-      waiverAmount: 0, waiverNote: "", notes: "",
-    };
-    db.rent.push(past);
-    const rcp = {
-      id: uid("rcp"), no: nextReceiptNo(), tenantId: t.id, rentId: past.id, amount: bedRent(bed),
-      paidOn: lastMk + "-04", method: "UPI", note: "Rent " + fmtMonth(lastMk),
-    };
-    db.receipts.push(rcp);
-    audit("rent", past.id, "payment", "Rent paid: " + t.name + " · " + fmtMonth(lastMk) + " · " + fmtINR(past.paidAmount) + " (" + rcp.no + ")", past);
-  });
-  const tenantsNow = db.tenants.slice();
-  ensureMonthRecords(thisMonth());
-  // leave some unpaid/overdue for the digest demo
-  const r1 = db.rent.find((r) => r.tenantId === tenantsNow[1].id && r.month === thisMonth());
-  r1.dueDate = today; // due today
-  const r2 = db.rent.find((r) => r.tenantId === tenantsNow[2].id && r.month === thisMonth());
-  r2.dueDate = ago(6); // overdue
-  // one pending waiver request
-  const r3 = db.rent.find((r) => r.tenantId === tenantsNow[3].id && r.month === thisMonth());
-  r3.waiverStatus = "pending";
-  r3.waiverAmount = 500;
-  r3.waiverNote = "Joined mid-month, first week adjustment requested";
-  audit("rent", r3.id, "note", "Waiver requested: " + tenantsNow[3].name + " · " + fmtINR(500) + " — awaiting approval", r3);
-  saveDB();
-
-  // agreement for first tenant
-  const t0 = tenantsNow[0];
-  const ag = {
-    id: uid("agr"), tenantId: t0.id, startDate: t0.joinedOn,
-    endDate: monthKey(t0.joinedOn) + "-28", rent: bedRent(byId("beds", t0.bedId)), deposit: 15000,
-    terms: "Monthly rent due by the 5th. One month notice. Meals included, electricity split per room.",
-    signedName: t0.name, signedAt: t0.joinedOn + "T10:30:00", method: "consent", consent: true,
-  };
-  db.agreements.push(ag);
-  audit("agreements", ag.id, "create", "Agreement e-signed: " + t0.name + " · " + fmtINR(ag.rent) + "/month", ag);
-
-  // meals: weekly menu + a few bookings + guest passes
-  const menu = [
-    ["Mon", "Poha, tea", "Rice, sambar, veg curry", "Chapati, dal, sabzi"],
-    ["Tue", "Idli, chutney", "Rice, rasam, poriyal", "Chapati, paneer sabzi"],
-    ["Wed", "Upma, tea", "Curd rice, pickle", "Rice, dal, fry"],
-    ["Thu", "Dosa, sambar", "Rice, sambar, beans", "Chapati, rajma"],
-    ["Fri", "Upma, fruit", "Rice, coconut curry", "Veg pulao, raita"],
-    ["Sat", "Pongal, tea", "Rice, sambar, papad", "Chapati, chole"],
-    ["Sun", "Bread, eggs", "Veg biryani, raita", "Rice, curd, bhindi"],
-  ];
-  menu.forEach((m) => db.mealsMenu.push({ id: uid("menu"), day: m[0], breakfast: m[1], lunch: m[2], dinner: m[3] }));
-  db.mealBookings.push(
-    { id: uid("mb"), tenantId: tenantsNow[0].id, date: today, meal: "dinner", status: "booked" },
-    { id: uid("mb"), tenantId: tenantsNow[1].id, date: today, meal: "dinner", status: "booked" },
-    { id: uid("mb"), tenantId: tenantsNow[0].id, date: today, meal: "lunch", status: "booked" }
-  );
-  db.mealPasses.push(
-    { id: uid("mp"), guestName: "Guest of Rahul (family visit)", date: today, meal: "dinner", price: 80, paid: true },
-    { id: uid("mp"), guestName: "Walk-in guest", date: ago(2), meal: "lunch", price: 80, paid: true }
-  );
-
-  // complaints
-  const c1 = { id: uid("cmp"), tenantId: tenantsNow[1].id, propId: prop.id, title: "Geyser not heating in Room 101", details: "Water stays cold in the morning.", priority: "high", status: "open", openedOn: today, resolvedOn: null, notes: [] };
-  const c2 = { id: uid("cmp"), tenantId: tenantsNow[2].id, propId: prop.id, title: "Corridor light flickering", details: "", priority: "low", status: "resolved", openedOn: ago(9), resolvedOn: ago(7), notes: [{ ts: ago(7) + "T09:00:00", text: "Electrician replaced tube light." }] };
-  db.complaints.push(c1, c2);
-  audit("complaints", c1.id, "create", "Complaint opened: " + c1.title, c1);
-  audit("complaints", c2.id, "create", "Complaint opened: " + c2.title, c2);
-  audit("complaints", c2.id, "update", "Complaint resolved: " + c2.title, c2);
-
-  // staff + attendance + payroll
-  const warden = { id: uid("stf"), name: "Lakshmi (Cook)", role: "Cook", salary: 12000, joinedOn: ago(400), active: true };
-  const cleaner = { id: uid("stf"), name: "Ramesh (Cleaning)", role: "Housekeeping", salary: 8000, joinedOn: ago(200), active: true };
-  db.staff.push(warden, cleaner);
-  audit("staff", warden.id, "create", "Staff added: " + warden.name + " (" + warden.role + ")", warden);
-  audit("staff", cleaner.id, "create", "Staff added: " + cleaner.name + " (" + cleaner.role + ")", cleaner);
-  for (let i = 1; i <= 3; i++) {
-    const d = new Date(); d.setDate(d.getDate() - i + 1);
-    const iso = d.toISOString().slice(0, 10);
-    db.attendance.push({ id: uid("att"), staffId: warden.id, date: iso, status: "present" });
-    db.attendance.push({ id: uid("att"), staffId: cleaner.id, date: iso, status: i === 3 ? "leave" : "present" });
-  }
-  const lastPay = { id: uid("pay"), staffId: warden.id, month: lastMk, amount: 12000, paidOn: lastMk + "-01" };
-  db.payrolls.push(lastPay);
-  audit("payrolls", lastPay.id, "payment", "Salary paid: " + warden.name + " · " + fmtMonth(lastMk) + " · " + fmtINR(12000), lastPay);
-
-  // expenses + a meter reading
-  db.expenses.push(
-    { id: uid("exp"), date: ago(4), category: "Groceries", note: "Monthly provision stock", amount: 18500 },
-    { id: uid("exp"), date: ago(6), category: "Repairs", note: "Plumbing fix, Room 102", amount: 1200 },
-    { id: uid("exp"), date: ago(12), category: "Internet", note: "Monthly WiFi", amount: 999 }
-  );
-  const room1 = db.rooms[0];
-  const reading = { id: uid("read"), roomId: room1.id, month: monthKey(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 15)), prev: 4210, curr: 4438, rate: 10 };
-  db.readings.push(reading);
-  audit("readings", reading.id, "create", "Meter reading: " + room1.name + " · " + fmtMonth(reading.month) + " · 228 units", reading);
-
-  // bookings / waitlist
-  db.bookings.push(
-    { id: uid("bkg"), type: "enquiry", name: "Karthik Rao", phone: "9900112233", propId: prop.id, startDate: monthKey(today) + "-15", rent: 7500, status: "new", notes: "Called from JustDial, wants single bed." },
-    { id: uid("bkg"), type: "waitlist", name: "Divya Menon", phone: "9900445566", propId: prop.id, startDate: monthKey(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 15)), rent: 7000, status: "confirmed", notes: "Waits for a ladies' bed next month." }
-  );
-  audit("bookings", db.bookings[0].id, "create", "Enquiry: Karthik Rao", db.bookings[0]);
-  audit("bookings", db.bookings[1].id, "create", "Waitlist: Divya Menon", db.bookings[1]);
-
-  saveDB();
-}
-
-/* ---------- export / import ---------- */
+/* ---------- export (backup of what this session can see) ---------- */
 function exportJSON() {
   const blob = new Blob([JSON.stringify(db, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
@@ -459,23 +387,11 @@ function exportJSON() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-function importJSON(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(reader.result);
-        if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.audit)) {
-          throw new Error("Not a PG Manager backup file.");
-        }
-        db = Object.assign(blankDB(), parsed);
-        saveDB();
-        resolve();
-      } catch (err) { reject(err); }
-    };
-    reader.onerror = () => reject(new Error("Could not read the file."));
-    reader.readAsText(file);
-  });
-}
 
-loadDB();
+/* ---------- profile-name lookup for the audit views ---------- */
+function actorLabel(actorUuid) {
+  if (!actorUuid) return "system";
+  const p = currentProfile();
+  if (p && p.userId === actorUuid) return p.role + " (you)";
+  return actorUuid.slice(0, 8) + "…";
+}
