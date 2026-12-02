@@ -337,6 +337,24 @@ function approveWaiverRpc(rentId, approve, note) {
   }).then(() => refreshFromServer());
 }
 
+/* ---------- D4 meter pipeline: the audited review + charge paths ---------- */
+/* The manager's one-tap decision runs through the security-definer function —
+   never a bare readings row update, so the approver's id lands in the audit
+   trail server-side. action: "approve" | "correct" | "reject". */
+function reviewReadingRpc(readingId, action, correctedValue) {
+  return api.rpc("review_reading", {
+    p_reading_id: readingId, p_action: action, p_corrected_value: correctedValue ?? null,
+  }).then(() => refreshFromServer());
+}
+
+/* Charge posting: the verified reading becomes the room's per-head
+   electricity line item(s) server-side (post_reading_charges also moves
+   verified → charged and writes the audit entry). */
+function postChargesRpc(readingId) {
+  return api.rpc("post_reading_charges", { p_reading_id: readingId })
+    .then((posted) => refreshFromServer().then(() => posted));
+}
+
 /* ---------- digest (daily owner alerts) ---------- */
 function buildDigest() {
   const today = todayISO();

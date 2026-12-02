@@ -87,7 +87,10 @@ function openForm(title, fields, initial, onSave, saveLabel) {
   box.appendChild(form);
   const foot = h('<div class="mfoot"></div>');
   foot.appendChild(h('<button type="button" class="btn cancel">Cancel</button>'));
-  foot.appendChild(h('<button type="submit" class="btn primary">' + esc(saveLabel || "Save") + "</button>"));
+  // the save button lives outside <form>, so it needs an explicit form
+  // association — a bare type=submit out here would never submit anything
+  foot.appendChild(h('<button type="submit" form="pgm-form" class="btn primary">' + esc(saveLabel || "Save") + "</button>"));
+  form.id = "pgm-form";
   box.appendChild(foot);
   openModal(box);
 
@@ -697,41 +700,89 @@ function approveWaiver(r, approve) {
     .catch((err) => saveError(err));
 }
 
-/* ---------- electricity ---------- */
+/* ---------- electricity (D4 meter pipeline review surface) ---------- */
 Views.electricity = (root) => {
   const wrap = h("<div></div>");
-  wrap.appendChild(h('<div class="card"><h2>Electricity — split billing</h2>' +
-    '<p class="sub">Manual meter reading per room, each month. Bill is split equally across occupied beds.</p>' +
-    '<button class="btn primary" id="addR">+ Meter reading</button></div>'));
+  wrap.appendChild(h('<div class="card"><h2>Electricity — meter pipeline</h2>' +
+    '<p class="sub">Photos from WhatsApp land here automatically. A flagged reading needs one tap: the photo and the bot\'s guess sit side by side. Only a verified reading can post its charge.</p>' +
+    '<button class="btn primary" id="addR">+ Manual reading</button></div>'));
 
   const list = db.readings.slice().sort((a, b) => (a.month < b.month ? 1 : -1));
   if (!list.length) wrap.appendChild(h('<div class="card"><div class="empty">No readings yet.</div></div>'));
+
   list.forEach((rd) => {
     const room = byId("rooms", rd.roomId);
     const bill = electricityBill(rd);
+    const statusPill = pill(rd.status, rd.status === "flagged" ? "warn" : rd.status === "charged" ? "good" : "");
+    // the evidence row: photo on one side, the bot's read on the other
+    const evidenceBit = rd.photoUrl
+      ? '<div class="meter-evidence"><img class="meter-photo" alt="Meter photo ' + esc(displayName("rooms", rd.roomId)) + " " + esc(fmtMonth(rd.month)) + '" data-photo="' + esc(rd.photoUrl) + '" loading="lazy">' +
+        '<div class="meter-read"><div class="d">Bot\u2019s read: <b>' + (rd.extractedValue != null ? rd.extractedValue : "—") + "</b>" +
+        (rd.confidence != null ? " · confidence " + Math.round(rd.confidence * 100) + "%" : "") + "</div>" +
+        (rd.gateResults && rd.gateResults.failed
+          ? '<div class="d">Gate: ' + rd.gateResults.failed.join(", ") +
+            (rd.gateResults.trailingAverage != null ? " · trailing avg " + (Math.round(rd.gateResults.trailingAverage * 10) / 10) + " units" : "") + "</div>"
+          : "") +
+        "</div></div>"
+      : "";
     const flaggedBit = rd.status === "flagged"
-      ? '<div class="d">⚠️ Flagged for review' + (rd.confidence != null ? " · OCR confidence " + Math.round(rd.confidence * 100) + "%" : "") + "</div>"
+      ? '<div class="d">⚠️ Flagged — a manager must check this before it becomes a charge</div>'
       : "";
-    const reviewBtns = rd.status === "flagged"
-      ? '<button class="btn small primary">Approve</button><button class="btn small">Reject</button>'
-      : "";
+    const actions = [];
+    if (rd.status === "flagged") {
+      actions.push('<button class="btn small primary" data-act="approve">Approve</button>');
+      actions.push('<button class="btn small" data-act="correct">Correct</button>');
+      actions.push('<button class="btn small" data-act="reject">Reject</button>');
+    }
+    if (rd.status === "verified") {
+      actions.push('<button class="btn small primary" data-act="charge">Post charge</button>');
+    }
     const card = h('<div class="card"><div class="item"><div class="grow">' +
-      '<div class="t">' + esc(room ? room.name : "?") + " · " + fmtMonth(rd.month) + "</div>" +
+      '<div class="t">' + esc(room ? room.name : "?") + " · " + fmtMonth(rd.month) + " " + statusPill + "</div>" +
       '<div class="d">Meter ' + rd.prev + " → " + rd.curr + " · " + bill.units + " units @ " + fmtINR(rd.rate) + "/unit = <b>" + fmtINR(bill.amount) + "</b></div>" +
       '<div class="d">' + bill.occupants + " occupied bed" + (bill.occupants === 1 ? "" : "s") + " → <b>" + fmtINR(bill.perHead) + "</b> per tenant</div>" +
-      flaggedBit +
-      '</div><div class="actions">' + reviewBtns + historyBtn("readings", rd.id) + "</div></div></div>");
-    if (rd.status === "flagged") {
-      const [ok, no] = card.querySelectorAll(".actions .btn");
-      ok.addEventListener("click", () => {
-        save("readings", Object.assign({}, rd, { status: "verified" }), "update", "Flagged reading approved: " + displayName("rooms", rd.roomId) + " · " + fmtMonth(rd.month));
-        closeModal(); render();
-      });
-      no.addEventListener("click", () => {
-        save("readings", Object.assign({}, rd, { status: "rejected" }), "update", "Flagged reading rejected: " + displayName("rooms", rd.roomId) + " · " + fmtMonth(rd.month));
-        closeModal(); render();
-      });
+      evidenceBit + flaggedBit +
+      '</div><div class="actions">' + actions.join("") + historyBtn("readings", rd.id) + "</div></div></div>");
+
+    // evidence photos load through short-lived signed URLs (private bucket)
+    const img = card.querySelector(".meter-photo");
+    if (img) {
+      api.photoUrl(img.getAttribute("data-photo"))
+        .then((url) => { img.src = url; })
+        .catch(() => { img.replaceWith(h('<div class="d">photo unavailable</div>')); });
     }
+
+    const act = (name, fn) => {
+      const btn = card.querySelector('[data-act="' + name + '"]');
+      if (btn) btn.addEventListener("click", fn);
+    };
+    // one tap each; all three go through the audited review_reading RPC —
+    // the approver's id is written server-side, never by this page.
+    act("approve", () => {
+      reviewReadingRpc(rd.id, "approve", null)
+        .then(() => toast("Reading approved: " + displayName("rooms", rd.roomId) + " · " + fmtMonth(rd.month)))
+        .catch(saveError);
+    });
+    act("reject", () => {
+      reviewReadingRpc(rd.id, "reject", null)
+        .then(() => toast("Reading rejected — photo kept as evidence"))
+        .catch(saveError);
+    });
+    act("correct", () => {
+      openForm("Correct reading", [
+        { key: "curr", label: "Correct reading", type: "number", required: true },
+      ], { curr: rd.extractedValue != null ? rd.extractedValue : rd.curr }, (v) => {
+        reviewReadingRpc(rd.id, "correct", Number(v.curr))
+          .then(() => toast("Reading corrected and approved"))
+          .catch(saveError);
+        closeModal();
+      });
+    });
+    act("charge", () => {
+      postChargesRpc(rd.id)
+        .then((posted) => toast("Charge posted for " + posted + " tenant" + (posted === 1 ? "" : "s")))
+        .catch(saveError);
+    });
     wrap.appendChild(card);
   });
   wrap.querySelector("#addR").addEventListener("click", () => {

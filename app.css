@@ -208,3 +208,9 @@ table.tbl td.num, table.tbl th.num { text-align: right; font-variant-numeric: ta
 .mutetext { color: var(--mute); font-size: 13px; }
 hr.sep { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 footer.credits { max-width: 980px; margin: 0 auto; padding: 0 12px 34px; color: var(--mute); font-size: 12.5px; }
+
+/* ---------- D4 meter pipeline: evidence row (photo + bot's guess) ---------- */
+.meter-evidence { display: flex; gap: 12px; align-items: flex-start; margin: 8px 0; }
+.meter-photo { width: 132px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--line); }
+.meter-read { flex: 1; min-width: 0; }
+.meter-read .d { margin: 2px 0; }
