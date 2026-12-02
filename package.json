@@ -1,0 +1,12 @@
+{
+  "name": "pg-management-system",
+  "version": "2.0.0",
+  "private": true,
+  "description": "PG Manager V2 — connected platform: Supabase backend, role dashboards, WhatsApp, meter pipeline",
+  "scripts": {
+    "test": "node --test test/",
+    "lint": "node test/lint.js",
+    "check": "npm run lint && npm test",
+    "dev": "node dev/stub-server.js"
+  }
+}

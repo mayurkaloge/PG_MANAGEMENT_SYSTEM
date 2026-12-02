@@ -175,84 +175,82 @@ function verifPill(v) {
 /* =========================================================
    VIEWS
    ========================================================== */
-const TABS = [
-  ["dashboard", "Today"],
-  ["properties", "Property"],
-  ["bookings", "Bookings"],
-  ["tenants", "Tenants"],
-  ["rent", "Rent"],
-  ["electricity", "Electricity"],
-  ["meals", "Meals"],
-  ["complaints", "Complaints"],
-  ["staff", "Staff"],
-  ["money", "P & L"],
-  ["tenantview", "Tenant view"],
-  ["history", "History"],
-  ["settings", "Settings"],
-];
-let currentTab = "dashboard";
+/* V2: the 13-tab bar is gone. Login decides the single screen you land on;
+   everything else is a drill-down. The role→route map lives in routes.js and
+   is the same data the tests check. */
+const ROUTES = window.PGM_ROUTES;
+let currentTab = "dash";
+let signedIn = false;
+/* auth.js flips this once the profile is confirmed; render() gates on it. */
+function setSignedIn(v) { signedIn = !!v; }
 
-function renderTabs() {
+function renderNav() {
   const nav = document.getElementById("tabs");
   nav.innerHTML = "";
-  TABS.forEach(([id, label]) => {
-    const b = h('<button data-tab="' + id + '">' + esc(label) + "</button>");
+  const profile = api.cachedProfile();
+  if (!profile) return;
+  (ROUTES.ROLE_NAV[profile.role] || []).forEach((id) => {
+    const b = h('<button data-tab="' + id + '">' + esc(ROUTES.NAV_LABELS[id] || id) + "</button>");
     if (id === currentTab) b.classList.add("active");
-    if (id === "dashboard") {
+    if (id === "dash" && profile.role !== "tenant") {
       const n = buildDigest().length;
       if (n) b.appendChild(h('<span class="bubble">' + n + "</span>"));
     }
-    b.addEventListener("click", () => { currentTab = id; render(); });
+    b.addEventListener("click", () => { location.hash = "#/" + id; });
     nav.appendChild(b);
   });
 }
 
-function render() {
-  renderTabs();
-  view.innerHTML = "";
-  const fn = Views[currentTab] || Views.dashboard;
-  fn(view);
-  wireHistory(view);
-  document.title = db.settings.pgName + " · PG Manager";
-  document.querySelector("#pgTitle").innerHTML =
-    esc(db.settings.pgName) + "<small>Phase 1 · records from what actually happens</small>";
+function renderUserChip() {
+  const old = document.getElementById("userChip");
+  if (old) old.remove();
+  const profile = api.cachedProfile();
+  if (!profile) return;
+  const chip = h('<span id="userChip" class="user-chip">' + esc(profile.role) +
+    ' <button class="btn small" id="signOutBtn">Sign out</button></span>');
+  chip.querySelector("#signOutBtn").addEventListener("click", signOutAndReload);
+  document.querySelector(".app-header .row1").appendChild(chip);
 }
 
-const Views = {};
+function notPermitted(root, viewId) {
+  const card = h('<div class="card"><h2>Not permitted</h2>' +
+    '<p class="sub">Your account (' + esc(currentProfile().role) + ") can\u2019t open \u201C" +
+    esc(ROUTES.NAV_LABELS[viewId] || viewId) + "\u201D. Nothing was shown.</p></div>");
+  const back = h('<button class="btn primary">Back to your dashboard</button>');
+  back.addEventListener("click", () => { location.hash = "#/dash"; });
+  card.appendChild(back);
+  root.appendChild(card);
+}
 
-/* ---------- dashboard: daily owner alerts ---------- */
-Views.dashboard = (root) => {
-  ensureMonthRecords(thisMonth());
-  const occ = occupancy();
-  const monthRent = db.rent.filter((r) => r.month === thisMonth());
-  const collected = monthRent.reduce((s, r) => s + (Number(r.paidAmount) || 0), 0);
-  const expected = monthRent.reduce((s, r) => s + rentDue(r), 0);
-  const digest = buildDigest();
+function render() {
+  view.innerHTML = "";
+  const profile = api.cachedProfile();
+  if (!signedIn || !profile) {
+    document.getElementById("tabs").innerHTML = "";
+    const chip = document.getElementById("userChip");
+    if (chip) chip.remove();
+    document.querySelector("#pgTitle").innerHTML = esc(db.settings.pgName) + "<small>V2</small>";
+    renderLogin(view);
+    return;
+  }
+  currentTab = (location.hash || "").replace(/^#\/?/, "") || "dash";
+  renderNav();
+  renderUserChip();
+  if (!ROUTES.canAccess(profile.role, currentTab)) {
+    notPermitted(view, currentTab);
+  } else {
+    const fn = Views[currentTab] || Views.dash;
+    fn(view);
+    wireHistory(view);
+  }
+  document.title = db.settings.pgName + " · PG Manager";
+  document.querySelector("#pgTitle").innerHTML =
+    esc(db.settings.pgName) + "<small>V2 · signed in as " + esc(profile.role) + "</small>";
+}
 
-  const wrap = h("<div></div>");
-  wrap.appendChild(h(
-    '<div class="card"><h2>Daily owner alerts</h2><p class="sub">' +
-    new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) +
-    " · exceptions that need your attention</p><div id=\"dig\"></div></div>"
-  ));
-  const dig = wrap.querySelector("#dig");
-  if (!digest.length) dig.appendChild(h('<div class="empty">✅ Nothing needs attention today.</div>'));
-  digest.forEach((a) => {
-    const line = h('<div class="alert-line"><span class="dot ' + a.sev + '"></span><span>' + esc(a.label) + "</span></div>");
-    line.addEventListener("click", () => { currentTab = a.tab; render(); });
-    dig.appendChild(line);
-  });
+/* The Views registry itself is declared in dashboards.js, which loads first
+   and is where the per-role dashboards register (shared global lexical scope). */
 
-  wrap.appendChild(h(
-    '<div class="card"><div class="grid2 wide">' +
-    '<div class="stat"><div class="v">' + occ.used + "/" + occ.total + '</div><div class="k">beds occupied · ' + occ.pct + '%</div></div>' +
-    '<div class="stat good"><div class="v">' + fmtINR(collected) + '</div><div class="k">rent collected this month</div></div>' +
-    '<div class="stat warn"><div class="v">' + fmtINR(Math.max(0, expected - collected)) + '</div><div class="k">rent still to collect</div></div>' +
-    '<div class="stat"><div class="v">' + fmtINR(expected) + '</div><div class="k">expected this month</div></div>' +
-    "</div></div>"
-  ));
-  root.appendChild(wrap);
-};
 
 /* ---------- properties / rooms / beds ---------- */
 Views.properties = (root) => {
@@ -295,7 +293,7 @@ Views.properties = (root) => {
         cell.querySelectorAll(".bedfix").forEach((btn) =>
           btn.addEventListener("click", () => {
             const next = bed.status === "maintenance" ? "vacant" : "maintenance";
-            commitRecord("beds", Object.assign({}, bed, { status: next }), "update", "Bed " + bed.label + (next === "maintenance" ? " marked maintenance" : " reopened"));
+            save("beds", Object.assign({}, bed, { status: next }), "update", "Bed " + bed.label + (next === "maintenance" ? " marked maintenance" : " reopened"));
             render();
           })
         );
@@ -320,8 +318,8 @@ function propForm(p, done) {
   openForm(p ? "Edit property" : "Add property",
     [{ key: "name", label: "Name", required: true }, { key: "address", label: "Address", type: "textarea" }],
     p || {}, (v) => {
-      if (p) commitRecord("properties", Object.assign({}, p, v), "update", "Property updated: " + v.name);
-      else { const rec = Object.assign({ id: uid("prop") }, v); commitRecord("properties", rec, "create", "Property added: " + v.name); }
+      if (p) save("properties", Object.assign({}, p, v), "update", "Property updated: " + v.name);
+      else { const rec = Object.assign({ id: uid("prop") }, v); save("properties", rec, "create", "Property added: " + v.name); }
       closeModal(); done();
     });
 }
@@ -333,8 +331,8 @@ function roomForm(room, done) {
   ];
   openForm(room ? "Edit room" : "Add room", fields, room || {}, (v) => {
     v.rent = Number(v.rent);
-    if (room) commitRecord("rooms", Object.assign({}, room, v), "update", "Room updated: " + v.name);
-    else { const rec = Object.assign({ id: uid("room") }, v); commitRecord("rooms", rec, "create", "Room added: " + v.name); }
+    if (room) save("rooms", Object.assign({}, room, v), "update", "Room updated: " + v.name);
+    else { const rec = Object.assign({ id: uid("room") }, v); save("rooms", rec, "create", "Room added: " + v.name); }
     closeModal(); done();
   });
 }
@@ -347,8 +345,8 @@ function bedForm(bed, done) {
   openForm(bed ? "Edit bed" : "Add bed", fields, bed || {}, (v) => {
     v.rent = v.rent ? Number(v.rent) : 0;
     v.status = bed ? bed.status : "vacant";
-    if (bed) commitRecord("beds", Object.assign({}, bed, v), "update", "Bed updated: " + v.label);
-    else { const rec = Object.assign({ id: uid("bed") }, v); commitRecord("beds", rec, "create", "Bed added: " + v.label); }
+    if (bed) save("beds", Object.assign({}, bed, v), "update", "Bed updated: " + v.label);
+    else { const rec = Object.assign({ id: uid("bed") }, v); save("beds", rec, "create", "Bed added: " + v.label); }
     closeModal(); done();
   });
 }
@@ -378,11 +376,11 @@ Views.bookings = (root) => {
       btn.addEventListener("click", handler);
       actions.appendChild(btn);
     };
-    if (b.status === "new") mk("Mark contacted", () => { commitRecord("bookings", Object.assign({}, b, { status: "contacted" }), "update", "Enquiry contacted: " + b.name); render(); });
-    if (b.status !== "confirmed" && b.status !== "moved-in") mk("Confirm booking", () => { commitRecord("bookings", Object.assign({}, b, { type: "booking", status: "confirmed" }), "update", "Booking confirmed: " + b.name); render(); }, "primary");
+    if (b.status === "new") mk("Mark contacted", () => { save("bookings", Object.assign({}, b, { status: "contacted" }), "update", "Enquiry contacted: " + b.name); render(); });
+    if (b.status !== "confirmed" && b.status !== "moved-in") mk("Confirm booking", () => { save("bookings", Object.assign({}, b, { type: "booking", status: "confirmed" }), "update", "Booking confirmed: " + b.name); render(); }, "primary");
     if (b.status === "confirmed") mk("Move in → tenant", () => { moveInFromBooking(b); }, "primary");
     mk("Edit", () => bookingForm(b, () => render()));
-    if (b.status !== "moved-in" && b.status !== "closed") mk("Close", () => { commitRecord("bookings", Object.assign({}, b, { status: "closed" }), "update", "Enquiry closed: " + b.name); render(); });
+    if (b.status !== "moved-in" && b.status !== "closed") mk("Close", () => { save("bookings", Object.assign({}, b, { status: "closed" }), "update", "Enquiry closed: " + b.name); render(); });
     mk("History", () => showHistory("bookings", b.id));
     wrap.appendChild(card);
   });
@@ -404,8 +402,8 @@ function bookingForm(b, done) {
   ];
   openForm(b ? "Edit booking" : "New enquiry / booking", fields, b || { type: "enquiry", status: "new" }, (v) => {
     v.rent = v.rent ? Number(v.rent) : 0;
-    if (b) commitRecord("bookings", Object.assign({}, b, v), "update", "Booking updated: " + v.name);
-    else { const rec = Object.assign({ id: uid("bkg"), status: "new" }, v); commitRecord("bookings", rec, "create", (v.type === "waitlist" ? "Waitlist: " : "Enquiry: ") + v.name); }
+    if (b) save("bookings", Object.assign({}, b, v), "update", "Booking updated: " + v.name);
+    else { const rec = Object.assign({ id: uid("bkg"), status: "new" }, v); save("bookings", rec, "create", (v.type === "waitlist" ? "Waitlist: " : "Enquiry: ") + v.name); }
     closeModal(); done();
   });
 }
@@ -421,10 +419,10 @@ function moveInFromBooking(b) {
       id: uid("ten"), name: b.name, phone: b.phone, bedId: v.bedId, joinedOn: v.joinedOn,
       status: "active", aadhaarStatus: "pending", policeStatus: "pending", aadhaarRef: "", policeRef: "", notes: "Moved in from booking",
     };
-    commitRecord("tenants", t, "create", "Tenant moved in: " + b.name);
+    save("tenants", t, "create", "Tenant moved in: " + b.name);
     const bed = byId("beds", v.bedId);
-    commitRecord("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + b.name);
-    commitRecord("bookings", Object.assign({}, b, { status: "moved-in" }), "update", "Booking converted to move-in: " + b.name);
+    save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + b.name);
+    save("bookings", Object.assign({}, b, { status: "moved-in" }), "update", "Booking converted to move-in: " + b.name);
     closeModal(); toast(b.name + " moved in. Remember Aadhaar/police verification."); render();
   }, "Move in");
 }
@@ -471,9 +469,9 @@ Views.tenants = (root) => {
       { key: "notes", label: "Notes", type: "textarea" },
     ], {}, (v) => {
       const t = Object.assign({ id: uid("ten"), status: "active", aadhaarStatus: "pending", policeStatus: "pending", aadhaarRef: "", policeRef: "" }, v);
-      commitRecord("tenants", t, "create", "Tenant moved in: " + v.name);
+      save("tenants", t, "create", "Tenant moved in: " + v.name);
       const bed = byId("beds", v.bedId);
-      commitRecord("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + v.name);
+      save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + v.name);
       closeModal(); render();
     });
   });
@@ -487,7 +485,7 @@ function tenantForm(t, done) {
     { key: "notes", label: "Notes", type: "textarea" },
   ];
   openForm("Edit tenant", fields, t, (v) => {
-    commitRecord("tenants", Object.assign({}, t, v), "update", "Tenant updated: " + v.name);
+    save("tenants", Object.assign({}, t, v), "update", "Tenant updated: " + v.name);
     closeModal(); done();
   });
 }
@@ -504,7 +502,7 @@ function verifyForm(t, done) {
   ];
   openForm("Verification — " + t.name, fields, { aadhaarStatus: t.aadhaarStatus, policeStatus: t.policeStatus }, (v) => {
     const next = Object.assign({}, t, v);
-    commitRecord("tenants", next, "update", "Verification updated: " + t.name + " · Aadhaar " + v.aadhaarStatus + ", police " + v.policeStatus);
+    save("tenants", next, "update", "Verification updated: " + t.name + " · Aadhaar " + v.aadhaarStatus + ", police " + v.policeStatus);
     closeModal(); done();
   });
 }
@@ -542,7 +540,7 @@ function agreementForm(t, ag, done) {
       rent: Number(v.rent), deposit: Number(v.deposit), terms: v.terms,
       signedName: v.signedName, signedAt: nowISO(), method: "consent", consent: true,
     };
-    commitRecord("agreements", rec, "create", "Agreement e-signed: " + t.name + " · " + fmtINR(rec.rent) + "/month");
+    save("agreements", rec, "create", "Agreement e-signed: " + t.name + " · " + fmtINR(rec.rent) + "/month");
     closeModal(); done();
   }, "E-sign");
 }
@@ -552,9 +550,9 @@ function checkOut(t, done) {
     { key: "leftOn", label: "Check-out date", type: "date", value: todayISO(), required: true },
     { key: "dues", label: "Pending dues cleared?", type: "select", options: [{ value: "yes", label: "Yes, no dues" }, { value: "adjust", label: "Adjust from deposit" }] },
   ], {}, (v) => {
-    commitRecord("tenants", Object.assign({}, t, { status: "left", leftOn: v.leftOn }), "update", "Tenant checked out: " + t.name + " (" + fmtDate(v.leftOn) + ")");
+    save("tenants", Object.assign({}, t, { status: "checked_out", checkedOutOn: v.leftOn }), "update", "Tenant checked out: " + t.name + " (" + fmtDate(v.leftOn) + ")");
     const bed = t.bedId ? byId("beds", t.bedId) : null;
-    if (bed) commitRecord("beds", Object.assign({}, bed, { status: "vacant" }), "update", "Bed " + bed.label + " vacant after check-out of " + t.name);
+    if (bed) save("beds", Object.assign({}, bed, { status: "vacant" }), "update", "Bed " + bed.label + " vacant after check-out of " + t.name);
     closeModal(); done();
   }, "Check out");
 }
@@ -613,7 +611,7 @@ Views.rent = (root) => {
         setTimeout(() => toast("Opened your UPI app to pay " + fmtINR(bal) + " to " + db.settings.ownerVpa), 300);
       }, "primary");
       if (bal > 0) mkBtn("Mark paid", () => payForm(r, () => { render(); }));
-      if (r.waiverStatus === "pending") { mkBtn("Approve", () => { approveWaiver(r, true); }, "primary"); mkBtn("Reject", () => { approveWaiver(r, false); }); }
+      if (r.waiverStatus === "pending" && currentProfile().role === "owner") { mkBtn("Approve", () => { approveWaiver(r, true); }, "primary"); mkBtn("Reject", () => { approveWaiver(r, false); }); }
       else if (bal > 0 && r.waiverStatus === "none") mkBtn("Request waiver", () => waiverForm(r, () => render()));
       const rcp = db.receipts.filter((x) => x.rentId === r.id).slice(-1)[0];
       if (rcp) mkBtn("Receipt", () => showReceipt(rcp));
@@ -662,19 +660,19 @@ function payForm(r, done) {
     { key: "note", label: "Note", small: "optional" },
   ], {}, (v) => {
     const amt = Number(v.amount);
-    const paid = (Number(r.paidAmount) || 0) + amt;
-    const next = Object.assign({}, r, {
-      paidAmount: paid,
-      status: paid >= rentDue(r) ? "paid" : "partial",
-      paidOn: v.paidOn, method: v.method,
-    });
-    const rcp = {
-      id: uid("rcp"), no: nextReceiptNo(), tenantId: r.tenantId, rentId: r.id,
-      amount: amt, paidOn: v.paidOn, method: v.method, note: "Rent " + fmtMonth(r.month) + (v.note ? " · " + v.note : ""),
-    };
-    commitRecord("rent", next, "payment", "Rent paid: " + (tenant ? tenant.name : "") + " · " + fmtMonth(r.month) + " · " + fmtINR(amt) + " (" + rcp.no + ")", next);
-    commitRecord("receipts", rcp, "create", "Receipt issued: " + rcp.no + " · " + (tenant ? tenant.name : "") + " · " + fmtINR(amt));
-    closeModal(); toast("Payment recorded · receipt " + rcp.no); done();
+    // Payment + receipt are ONE server transaction (D1 record_payment) — the
+    // receipt number is issued by the server sequence, not a client max+1 scan.
+    recordPayment(r.id, amt, v.method, v.paidOn, "Rent " + fmtMonth(r.month) + (v.note ? " · " + v.note : ""))
+      .then((receiptId) => {
+        closeModal();
+        const rcp = receiptId ? byId("receipts", receiptId) : null;
+        toast("Payment recorded" + (rcp ? " · receipt " + rcp.no : ""));
+        if (done) done();
+      })
+      .catch((err) => {
+        if (err && err.name === "ConflictError") { closeModal(); conflictPrompt(); }
+        else saveError(err);
+      });
   }, "Record & receipt");
 }
 
@@ -684,16 +682,19 @@ function waiverForm(r, done) {
     { key: "waiverNote", label: "Reason", type: "textarea", required: true },
   ], {}, (v) => {
     const next = Object.assign({}, r, { waiverStatus: "pending", waiverAmount: Number(v.waiverAmount), waiverNote: v.waiverNote });
-    commitRecord("rent", next, "note", "Waiver requested: " + fmtINR(next.waiverAmount) + " — awaiting owner approval", next);
-    closeModal(); done();
+    commitRecord("rent", next, "note", "Waiver requested: " + fmtINR(next.waiverAmount) + " — awaiting owner approval", next)
+      .then(() => { closeModal(); done(); })
+      .catch((err) => { if (err && err.name === "ConflictError") { closeModal(); conflictPrompt(); } else saveError(err); });
   }, "Send for approval");
 }
 
 function approveWaiver(r, approve) {
   const tenant = byId("tenants", r.tenantId);
-  const next = Object.assign({}, r, { waiverStatus: approve ? "approved" : "rejected" });
-  commitRecord("rent", next, "approval", "Waiver " + (approve ? "approved" : "rejected") + ": " + (tenant ? tenant.name : "") + " · " + fmtINR(r.waiverAmount), next);
-  render();
+  // Owner-only decision through the security-definer function (D1) — a manager
+  // tapping this is refused by the server, not just hidden by the UI.
+  approveWaiverRpc(r.id, approve, "")
+    .then(() => toast("Waiver " + (approve ? "approved" : "rejected") + ": " + (tenant ? tenant.name : "")))
+    .catch((err) => saveError(err));
 }
 
 /* ---------- electricity ---------- */
@@ -708,11 +709,29 @@ Views.electricity = (root) => {
   list.forEach((rd) => {
     const room = byId("rooms", rd.roomId);
     const bill = electricityBill(rd);
+    const flaggedBit = rd.status === "flagged"
+      ? '<div class="d">⚠️ Flagged for review' + (rd.confidence != null ? " · OCR confidence " + Math.round(rd.confidence * 100) + "%" : "") + "</div>"
+      : "";
+    const reviewBtns = rd.status === "flagged"
+      ? '<button class="btn small primary">Approve</button><button class="btn small">Reject</button>'
+      : "";
     const card = h('<div class="card"><div class="item"><div class="grow">' +
       '<div class="t">' + esc(room ? room.name : "?") + " · " + fmtMonth(rd.month) + "</div>" +
       '<div class="d">Meter ' + rd.prev + " → " + rd.curr + " · " + bill.units + " units @ " + fmtINR(rd.rate) + "/unit = <b>" + fmtINR(bill.amount) + "</b></div>" +
       '<div class="d">' + bill.occupants + " occupied bed" + (bill.occupants === 1 ? "" : "s") + " → <b>" + fmtINR(bill.perHead) + "</b> per tenant</div>" +
-      '</div><div class="actions">' + historyBtn("readings", rd.id) + "</div></div></div>");
+      flaggedBit +
+      '</div><div class="actions">' + reviewBtns + historyBtn("readings", rd.id) + "</div></div></div>");
+    if (rd.status === "flagged") {
+      const [ok, no] = card.querySelectorAll(".actions .btn");
+      ok.addEventListener("click", () => {
+        save("readings", Object.assign({}, rd, { status: "verified" }), "update", "Flagged reading approved: " + displayName("rooms", rd.roomId) + " · " + fmtMonth(rd.month));
+        closeModal(); render();
+      });
+      no.addEventListener("click", () => {
+        save("readings", Object.assign({}, rd, { status: "rejected" }), "update", "Flagged reading rejected: " + displayName("rooms", rd.roomId) + " · " + fmtMonth(rd.month));
+        closeModal(); render();
+      });
+    }
     wrap.appendChild(card);
   });
   wrap.querySelector("#addR").addEventListener("click", () => {
@@ -726,7 +745,7 @@ Views.electricity = (root) => {
       v.prev = Number(v.prev); v.curr = Number(v.curr); v.rate = Number(v.rate);
       const rec = Object.assign({ id: uid("read") }, v);
       const bill = electricityBill(rec);
-      commitRecord("readings", rec, "create", "Meter reading: " + displayName("rooms", rec.roomId) + " · " + fmtMonth(rec.month) + " · " + bill.units + " units · " + fmtINR(bill.amount), rec);
+      save("readings", rec, "create", "Meter reading: " + displayName("rooms", rec.roomId) + " · " + fmtMonth(rec.month) + " · " + bill.units + " units · " + fmtINR(bill.amount), rec);
       closeModal(); render();
     });
   });
@@ -751,7 +770,7 @@ Views.meals = (root) => {
     line.querySelector(".em").addEventListener("click", () => {
       openForm("Menu — " + m.day, [
         { key: "breakfast", label: "Breakfast" }, { key: "lunch", label: "Lunch" }, { key: "dinner", label: "Dinner" },
-      ], m, (v) => { commitRecord("mealsMenu", Object.assign({}, m, v), "update", "Menu updated: " + m.day); closeModal(); render(); });
+      ], m, (v) => { save("mealsMenu", Object.assign({}, m, v), "update", "Menu updated: " + m.day); closeModal(); render(); });
     });
     mb.appendChild(line);
   });
@@ -780,7 +799,7 @@ Views.meals = (root) => {
         { value: "breakfast", label: "Breakfast" }, { value: "lunch", label: "Lunch" }, { value: "dinner", label: "Dinner" }] },
     ], {}, (v) => {
       const rec = Object.assign({ id: uid("mb"), status: "booked" }, v);
-      commitRecord("mealBookings", rec, "create", "Meal booked: " + displayName("tenants", v.tenantId) + " · " + v.meal + " · " + fmtDate(v.date));
+      save("mealBookings", rec, "create", "Meal booked: " + displayName("tenants", v.tenantId) + " · " + v.meal + " · " + fmtDate(v.date));
       closeModal(); render();
     });
   });
@@ -796,7 +815,7 @@ Views.meals = (root) => {
       '<div class="d">' + esc(p.meal) + " · " + fmtDate(p.date) + " · " + fmtINR(p.price) + (p.paid ? " " + pill("paid", "good") : " " + pill("unpaid", "warn")) + "</div></div>" +
       '<div class="actions">' + (p.paid ? "" : '<button class="btn small pk">Mark paid</button>') + historyBtn("mealPasses", p.id) + "</div></div>");
     const pk = line.querySelector(".pk");
-    if (pk) pk.addEventListener("click", () => { commitRecord("mealPasses", Object.assign({}, p, { paid: true }), "payment", "Guest pass paid: " + p.guestName + " · " + fmtINR(p.price)); render(); });
+    if (pk) pk.addEventListener("click", () => { save("mealPasses", Object.assign({}, p, { paid: true }), "payment", "Guest pass paid: " + p.guestName + " · " + fmtINR(p.price)); render(); });
     pb.appendChild(line);
   });
   if (!db.mealPasses.length) pb.appendChild(h('<div class="empty">No guest passes sold yet.</div>'));
@@ -811,7 +830,7 @@ Views.meals = (root) => {
     ], {}, (v) => {
       v.price = Number(v.price);
       const rec = Object.assign({ id: uid("mp") }, v);
-      commitRecord("mealPasses", rec, "create", "Guest pass sold: " + v.guestName + " · " + v.meal + " · " + fmtINR(v.price) + (v.paid ? " (paid)" : " (unpaid)"), rec);
+      save("mealPasses", rec, "create", "Guest pass sold: " + v.guestName + " · " + v.meal + " · " + fmtINR(v.price) + (v.paid ? " (paid)" : " (unpaid)"), rec);
       closeModal(); render();
     });
   });
@@ -839,15 +858,15 @@ Views.complaints = (root) => {
     const actions = card.querySelector(".actions");
     const mk = (label, fn, cls) => { const b = h('<button class="btn small ' + (cls || "") + '">' + label + "</button>"); b.addEventListener("click", fn); actions.appendChild(b); };
     if (c.status === "open") mk("Start work", () => {
-      commitRecord("complaints", Object.assign({}, c, { status: "in_progress" }), "update", "Complaint in progress: " + c.title); render();
+      save("complaints", Object.assign({}, c, { status: "in_progress" }), "update", "Complaint in progress: " + c.title); render();
     }, "primary");
     if (c.status !== "resolved") mk("Resolve", () => {
-      commitRecord("complaints", Object.assign({}, c, { status: "resolved", resolvedOn: todayISO() }), "update", "Complaint resolved: " + c.title); render();
+      save("complaints", Object.assign({}, c, { status: "resolved", resolvedOn: todayISO() }), "update", "Complaint resolved: " + c.title); render();
     }, "primary");
     mk("Add note", () => {
       openForm("Note — " + c.title, [{ key: "text", label: "Note", type: "textarea", required: true }], {}, (v) => {
         const next = Object.assign({}, c, { notes: c.notes.concat([{ ts: nowISO(), text: v.text }]) });
-        commitRecord("complaints", next, "note", "Note added on complaint: " + c.title, next);
+        save("complaints", next, "note", "Note added on complaint: " + c.title, next);
         closeModal(); render();
       });
     });
@@ -863,7 +882,7 @@ Views.complaints = (root) => {
       { key: "details", label: "Details", type: "textarea" },
     ], {}, (v) => {
       const rec = { id: uid("cmp"), title: v.title, tenantId: v.tenantId || null, propId: db.properties[0] ? db.properties[0].id : null, details: v.details, priority: v.priority, status: "open", openedOn: todayISO(), resolvedOn: null, notes: [] };
-      commitRecord("complaints", rec, "create", "Complaint opened: " + v.title);
+      save("complaints", rec, "create", "Complaint opened: " + v.title);
       closeModal(); render();
     });
   });
@@ -902,7 +921,7 @@ Views.staff = (root) => {
       { key: "joinedOn", label: "Joined on", type: "date", value: todayISO(), required: true },
     ], {}, (v) => {
       const rec = Object.assign({ id: uid("stf"), active: true }, v, { salary: Number(v.salary) });
-      commitRecord("staff", rec, "create", "Staff added: " + v.name + " (" + v.role + ")");
+      save("staff", rec, "create", "Staff added: " + v.name + " (" + v.role + ")");
       closeModal(); render();
     });
   });
@@ -924,8 +943,8 @@ Views.staff = (root) => {
         if (v === "skip") return;
         const existing = db.attendance.find((x) => x.staffId === f.key && x.date === todayISO());
         const rec = { id: existing ? existing.id : uid("att"), staffId: f.key, date: todayISO(), status: v };
-        if (existing) commitRecord("attendance", rec, "update", "Attendance updated: " + displayName("staff", f.key) + " · " + v);
-        else commitRecord("attendance", rec, "create", "Attendance: " + displayName("staff", f.key) + " · " + v);
+        if (existing) save("attendance", rec, "update", "Attendance updated: " + displayName("staff", f.key) + " · " + v);
+        else save("attendance", rec, "create", "Attendance: " + displayName("staff", f.key) + " · " + v);
       });
       closeModal(); render();
     });
@@ -940,7 +959,7 @@ Views.staff = (root) => {
       { key: "paidOn", label: "Paid on", type: "date", value: todayISO(), required: true },
     ], {}, (v) => {
       const rec = { id: uid("pay"), staffId: v.staffId, month: thisMonth(), amount: Number(v.amount), paidOn: v.paidOn };
-      commitRecord("payrolls", rec, "payment", "Salary paid: " + displayName("staff", v.staffId) + " · " + fmtMonth(rec.month) + " · " + fmtINR(rec.amount));
+      save("payrolls", rec, "payment", "Salary paid: " + displayName("staff", v.staffId) + " · " + fmtMonth(rec.month) + " · " + fmtINR(rec.amount));
       closeModal(); render();
     });
   });
@@ -984,95 +1003,17 @@ Views.money = (root) => {
       { key: "note", label: "Note", small: "optional" },
     ], {}, (v) => {
       const rec = Object.assign({ id: uid("exp") }, v, { amount: Number(v.amount) });
-      commitRecord("expenses", rec, "create", "Expense: " + v.category + " · " + fmtINR(rec.amount) + " · " + fmtDate(v.date));
+      save("expenses", rec, "create", "Expense: " + v.category + " · " + fmtINR(rec.amount) + " · " + fmtDate(v.date));
       closeModal(); render();
     });
   });
   wrap.appendChild(expCard);
   root.appendChild(wrap);
 };
-
-/* ---------- tenant view (read-only portal) ---------- */
-Views.tenantview = (root) => {
-  const wrap = h("<div></div>");
-  const tenants = activeTenants();
-  if (!tenants.length) {
-    wrap.appendChild(h('<div class="card"><div class="empty">No active tenants yet.</div></div>'));
-    root.appendChild(wrap); return;
-  }
-  wrap.appendChild(h('<div class="card"><h2>Tenant view <span class="mutetext">(read-only portal)</span></h2>' +
-    '<p class="sub">What each tenant sees on their phone.</p>' +
-    '<select id="tvSel" style="max-width:340px"></select></div>'));
-  const sel = wrap.querySelector("#tvSel");
-  tenants.forEach((t) => { const o = h('<option value="' + t.id + '">' + esc(t.name) + "</option>"); sel.appendChild(o); });
-  sel.value = tenants[0].id;
-
-  const body = h('<div id="tvBody"></div>');
-  function draw() {
-    const t = byId("tenants", sel.value);
-    body.innerHTML = "";
-    const bed = t.bedId ? byId("beds", t.bedId) : null;
-    const room = bed ? byId("rooms", bed.roomId) : null;
-    body.appendChild(h('<div class="card"><h2>Hi, ' + esc(t.name.split(" ")[0]) + " 👋</h2>" +
-      '<p class="sub">' + esc(room ? room.name + " · bed " + bed.label : "") + " · joined " + fmtDate(t.joinedOn) + "</p>" +
-      '<div class="d">Aadhaar e-KYC: ' + verifPill(t.aadhaarStatus) + " &nbsp; Police: " + verifPill(t.policeStatus) + "</div></div>"));
-
-    // rent
-    ensureMonthRecords(thisMonth());
-    const r = db.rent.find((x) => x.tenantId === t.id && x.month === thisMonth());
-    const rc = h('<div class="card"><h2>Your rent · ' + fmtMonth(thisMonth()) + "</h2><div id=\"rr\"></div></div>");
-    const rr = rc.querySelector("#rr");
-    if (r) {
-      const bal = rentBalance(r);
-      rr.appendChild(h('<div class="stat ' + (bal > 0 ? "warn" : "good") + '"><div class="v">' + fmtINR(bal) + '</div><div class="k">' + (bal > 0 ? "balance due by " + fmtDate(r.dueDate) : "paid — thank you!") + "</div></div>"));
-      if (r.waiverStatus === "pending") rr.appendChild(h('<p class="mutetext">Waiver of ' + fmtINR(r.waiverAmount) + " requested — awaiting owner approval.</p>"));
-      if (bal > 0 && db.settings.ownerVpa) {
-        const btn = h('<button class="btn primary">Pay ' + fmtINR(bal) + " via UPI</button>");
-        btn.addEventListener("click", () => {
-          window.location.href = upiLink(r);
-          setTimeout(() => toast("Opening UPI app — payment goes straight to " + db.settings.ownerVpa), 300);
-        });
-        rr.appendChild(btn);
-      }
-    }
-    body.appendChild(rc);
-
-    // receipts
-    const myR = db.receipts.filter((x) => x.tenantId === t.id).sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1));
-    const rcpCard = h('<div class="card"><h2>Your receipts</h2><div id="rb"></div></div>');
-    const rb = rcpCard.querySelector("#rb");
-    if (!myR.length) rb.appendChild(h('<div class="empty">No receipts yet.</div>'));
-    myR.forEach((x) => {
-      const line = h('<div class="item"><div class="grow"><div class="t">' + esc(x.no) + " · " + fmtINR(x.amount) + "</div>" +
-        '<div class="d">' + esc(x.note) + " · " + fmtDate(x.paidOn) + "</div></div>" +
-        '<div class="actions"><button class="btn small vw">View</button></div></div>');
-      line.querySelector(".vw").addEventListener("click", () => showReceipt(x));
-      rb.appendChild(line);
-    });
-    body.appendChild(rcpCard);
-
-    // meals
-    const myMeals = db.mealBookings.filter((x) => x.tenantId === t.id && x.date === todayISO());
-    body.appendChild(h('<div class="card"><h2>Today\'s meals</h2><p class="sub">' +
-      (myMeals.length ? esc(myMeals.map((x) => x.meal).join(", ")) : "nothing booked for today") + "</p></div>"));
-
-    // complaints
-    const myC = db.complaints.filter((x) => x.tenantId === t.id);
-    body.appendChild(h('<div class="card"><h2>Your complaints</h2><p class="sub">' +
-      (myC.length ? esc(myC.map((c) => c.title + " (" + c.status + ")").join(" · ")) : "none — all good") + "</p></div>"));
-
-    // agreement
-    const ag = db.agreements.filter((a) => a.tenantId === t.id).slice(-1)[0];
-    body.appendChild(h('<div class="card"><h2>Your agreement</h2><p class="sub">' +
-      (ag ? "Signed by " + esc(ag.signedName) + " on " + fmtDateTime(ag.signedAt) + " · " + fmtINR(ag.rent) + "/month" : "not signed yet") + "</p></div>"));
-
-    wireHistory(body);
-  }
-  sel.addEventListener("change", draw);
-  wrap.appendChild(body);
-  draw();
-  root.appendChild(wrap);
-};
+/* ---------- tenant view (V2) ----------
+   The read-only name-picker portal is replaced by real tenant accounts:
+   OTP sign-in lands the tenant on their own dashboard (dashboards.js),
+   and RLS guarantees they read only their own rows. */
 
 /* ---------- history (all) ---------- */
 Views.history = (root) => {
@@ -1091,7 +1032,7 @@ Views.history = (root) => {
     if (!list.length) b.appendChild(h('<div class="empty">Nothing logged yet.</div>'));
     list.forEach((a) => {
       b.appendChild(h('<div class="hist-line"><b>' + esc(a.summary) + "</b>" +
-        '<div class="when">#' + a.seq + " · " + esc(a.entity) + " · " + esc(a.action) + " · " + esc(a.actor) + " · " + fmtDateTime(a.ts) + "</div></div>"));
+        '<div class="when">#' + a.seq + " · " + esc(a.entity) + " · " + esc(a.action) + " · " + esc(actorLabel(a.actor)) + " · " + fmtDateTime(a.ts) + "</div></div>"));
     });
   }
   f.addEventListener("change", draw);
@@ -1105,21 +1046,14 @@ Views.settings = (root) => {
   wrap.appendChild(h('<div class="card"><h2>Settings</h2>' +
     '<p class="sub">Owner details used on UPI links and receipts.</p>' +
     '<button class="btn primary" id="editSet">Edit PG details</button>' +
-    '<hr class="sep">' +
-    '<p class="sub"><b>Backup.</b> Data lives only in this browser. Export a JSON backup regularly; import restores everything including locked history.</p>' +
+    "<hr class=\"sep\">" +
+    '<p class="sub"><b>Backup.</b> Data lives on the shared database. Export a JSON snapshot of what is loaded for offline reference.</p>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-    '<button class="btn" id="expBtn">⬇ Export backup (JSON)</button>' +
-    '<button class="btn" id="impBtn">⬆ Import backup</button>' +
-    '<input type="file" id="impFile" accept="application/json" style="display:none">' +
-    "</div><hr class=\"sep\">" +
-    '<p class="sub"><b>Data.</b> Load a realistic demo PG (1 property, 3 rooms, 4 tenants, rent history, complaints) — replaces current data. Or start clean.</p>' +
-    '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-    '<button class="btn primary" id="demoBtn">Load demo data</button>' +
-    '<button class="btn danger" id="wipeBtn">Start clean (erase everything)</button>' +
+    '<button class="btn" id="expBtn">⬇ Export snapshot (JSON)</button>' +
     "</div></div>"));
 
-  const stats = db.audit.length;
-  wrap.appendChild(h('<div class="card"><p class="mutetext">' + stats + " locked history entries · data stored locally in this browser only · nothing is sent anywhere.</p></div>"));
+  wrap.appendChild(h('<div class="card"><p class="mutetext">' + db.audit.length +
+    " audit entries · every change is recorded on the server with the actor\u2019s account id.</p></div>"));
 
   wrap.querySelector("#editSet").addEventListener("click", () => {
     openForm("PG details", [
@@ -1130,31 +1064,15 @@ Views.settings = (root) => {
       { key: "mealPrice", label: "Guest meal price ₹", type: "number" },
     ], db.settings, (v) => {
       v.elecRate = Number(v.elecRate); v.mealPrice = Number(v.mealPrice);
-      db.settings = Object.assign({}, db.settings, v);
-      logAction("settings", "main", "update", "PG details updated: " + v.pgName + " · VPA " + v.ownerVpa, v);
-      closeModal(); render();
+      saveSettings(v).then(() => { closeModal(); toast("Settings saved."); }).catch(saveError);
     });
   });
-  wrap.querySelector("#expBtn").addEventListener("click", () => { exportJSON(); toast("Backup downloaded."); });
-  wrap.querySelector("#impBtn").addEventListener("click", () => wrap.querySelector("#impFile").click());
-  wrap.querySelector("#impFile").addEventListener("change", (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
-    importJSON(f).then(() => { toast("Backup restored."); render(); }).catch((err) => toast(err.message));
-  });
-  wrap.querySelector("#demoBtn").addEventListener("click", () => {
-    if (!confirm("Load demo data? This replaces the current data in this browser.")) return;
-    loadDemoData(); currentTab = "dashboard"; render(); toast("Demo data loaded.");
-  });
-  wrap.querySelector("#wipeBtn").addEventListener("click", () => {
-    if (!confirm("Erase ALL data, including locked history? Export a backup first if unsure.")) return;
-    db = blankDB(); saveDB(); currentTab = "dashboard"; render(); toast("All data erased. Clean start.");
-  });
+  wrap.querySelector("#expBtn").addEventListener("click", () => { exportJSON(); toast("Snapshot downloaded."); });
   root.appendChild(wrap);
 };
 
 /* ---------- boot ---------- */
-(function boot() {
+(async function boot() {
   const savedTheme = localStorage.getItem("pgm-theme");
   if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
   document.getElementById("themeBtn").addEventListener("click", () => {
@@ -1163,27 +1081,21 @@ Views.settings = (root) => {
     document.documentElement.setAttribute("data-theme", next);
     localStorage.setItem("pgm-theme", next);
   });
+  window.addEventListener("hashchange", render);
 
-  const hadData = !!localStorage.getItem(DB_KEY);
-  if (!hadData) {
-    // first run: offer demo data on the dashboard
-    Views.dashboard = (function (orig) {
-      return function (root) {
-        if (!db.properties.length && !db.tenants.length) {
-          const welcome = h('<div class="card"><h2>Welcome to PG Manager</h2>' +
-            '<p class="sub">Rent with UPI straight to the owner, meals, complaints, staff, P&amp;L — and a locked, tamper-evident history of every change.</p>' +
-            '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-            '<button class="btn primary" id="ld">Load demo data</button>' +
-            '<button class="btn" id="sk">Start clean</button></div></div>');
-          welcome.querySelector("#ld").addEventListener("click", () => { loadDemoData(); render(); });
-          welcome.querySelector("#sk").addEventListener("click", () => { render(); });
-          root.appendChild(welcome);
-        }
-        orig(root);
-      };
-    })(Views.dashboard);
+  if (!pgmConfigured()) {
+    renderLogin(view); // login screen carries the configuration notice
+  } else {
+    try {
+      const session = await api.getSession();
+      if (session) await bootAuthenticated(); // restores profile + data + render + live sync
+      else renderLogin(view);
+    } catch (err) {
+      console.warn("Session restore failed:", err);
+      renderLogin(view);
+    }
   }
-  render();
+
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
     navigator.serviceWorker.register("sw.js").catch((err) => console.warn("SW registration skipped:", err.message));
   }

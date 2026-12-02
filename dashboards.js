@@ -1,0 +1,262 @@
+/* PG Manager V2 — D2: per-role dashboards.
+   Login decides the single screen you land on; everything else is drill-down.
+   Shapes follow the spec's low-fi mock:
+     owner   — money first: collected vs due, occupancy, the day's exceptions
+     manager — today's operations only, flagged readings one tap from review
+     tenant  — themselves and nothing else; balance, meals, receipts, complaints */
+"use strict";
+
+/* Shared view registry — declared here because dashboards.js loads before
+   app.js and both register into the same object (global lexical scope). */
+const Views = {};
+
+function collectedFor(month) {
+  return db.rent.filter((r) => r.month === month).reduce((s, r) => s + (Number(r.paidAmount) || 0), 0);
+}
+function expectedFor(month) {
+  return db.rent.filter((r) => r.month === month).reduce((s, r) => s + rentDue(r), 0);
+}
+function overdueRent() {
+  let n = 0, amt = 0;
+  db.rent.forEach((r) => {
+    if (r.month !== thisMonth()) return;
+    const bal = rentBalance(r);
+    if (r.status !== "paid" && bal > 0 && isOverdue(r)) { n++; amt += bal; }
+  });
+  return { n, amt };
+}
+function goRoute(route) { location.hash = "#/" + route; }
+
+function dashHeader(title, sub) {
+  return '<div class="card dash-head"><h2>' + esc(title) + "</h2><p class=\"sub\">" + esc(sub) + "</p>";
+}
+
+/* ---------- owner: money first ---------- */
+Views.dash = (root) => {
+  const profile = currentProfile();
+  if (profile.role === "owner") return Views.ownerDash(root);
+  if (profile.role === "manager") return Views.managerDash(root);
+  return Views.tenantDash(root);
+};
+
+Views.ownerDash = (root) => {
+  ensureMonthRecords(thisMonth());
+  const mk = thisMonth();
+  const prevMk = monthKey(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 15));
+  const occ = occupancy();
+  const collected = collectedFor(mk);
+  const prevCollected = collectedFor(prevMk);
+  const due = Math.max(0, expectedFor(mk) - collected);
+  const od = overdueRent();
+  const flagged = db.readings.filter((r) => r.status === "flagged").length;
+  const waivers = db.rent.filter((r) => r.waiverStatus === "pending").length;
+  const delta = prevCollected ? Math.round(((collected - prevCollected) / prevCollected) * 100) : null;
+
+  const wrap = h("<div></div>");
+  wrap.appendChild(h(dashHeader(db.settings.pgName + " · " + fmtMonth(mk), "Owner view · " + new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })) +
+    '<div class="grid2 wide">' +
+    '<div class="stat good"><div class="v">' + fmtINR(collected) + '</div><div class="k">collected</div></div>' +
+    '<div class="stat warn"><div class="v">' + fmtINR(due) + '</div><div class="k">due</div></div>' +
+    '<div class="stat"><div class="v">' + occ.used + "/" + occ.total + '</div><div class="k">occupancy · ' + occ.pct + "%</div></div>" +
+    '<div class="stat ' + (delta == null || delta >= 0 ? "good" : "bad") + '"><div class="v">' + (delta == null ? "—" : (delta >= 0 ? "+" : "") + delta + "%") + '</div><div class="k">collected vs ' + fmtMonth(prevMk) + "</div></div>" +
+    "</div></div>"
+  ));
+
+  // exceptions — every row drills down
+  const ex = h('<div class="card"><h2>Needs attention</h2><div class="exc-list"></div></div>');
+  const exList = ex.querySelector(".exc-list");
+  const rows = [
+    od.n ? { sev: "bad", label: "Overdue rent", detail: od.n + " tenant" + (od.n > 1 ? "s" : "") + " · " + fmtINR(od.amt), route: "rent" } : null,
+    flagged ? { sev: "warn", label: "Readings flagged", detail: flagged + " to review", route: "electricity" } : null,
+    waivers ? { sev: "warn", label: "Waivers waiting", detail: waivers + " awaiting approval", route: "rent" } : null,
+  ].concat(buildDigest().map((a) => ({ sev: a.sev, label: a.label, detail: "", route: a.tab })));
+  const seen = {};
+  let any = false;
+  rows.forEach((r) => {
+    if (!r || seen[r.label]) return;
+    seen[r.label] = true; any = true;
+    const line = h('<div class="alert-line"><span class="dot ' + r.sev + '"></span><span>' + esc(r.label) + (r.detail ? ' <span class="mutetext">' + esc(r.detail) + "</span>" : "") + "</span></div>");
+    line.addEventListener("click", () => goRoute(r.route));
+    exList.appendChild(line);
+  });
+  if (!any) exList.appendChild(h('<div class="empty">✅ Nothing needs attention today.</div>'));
+  wrap.appendChild(ex);
+
+  // shortcuts
+  const quick = h('<div class="card"><h2>Jump to</h2><div class="actions" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>');
+  const qa = quick.querySelector(".actions");
+  [["Record a payment", "rent", "primary"], ["Mark staff attendance", "staff", ""], ["Check meter readings", "electricity", ""], ["Profit & loss", "money", ""]].forEach((q) => {
+    const b = h('<button class="btn ' + q[2] + '">' + q[0] + "</button>");
+    b.addEventListener("click", () => goRoute(q[1]));
+    qa.appendChild(b);
+  });
+  wrap.appendChild(quick);
+  root.appendChild(wrap);
+};
+
+/* ---------- manager: today's operations ---------- */
+Views.managerDash = (root) => {
+  ensureMonthRecords(thisMonth());
+  const today = todayISO();
+  const checkIns = db.tenants.filter((t) => t.status === "active" && t.joinedOn === today);
+  const openC = db.complaints.filter((c) => c.status !== "resolved");
+  const mealsToday = db.mealBookings.filter((x) => x.date === today && x.status === "booked");
+  const flagged = db.readings.filter((r) => r.status === "flagged");
+  const activeStaff = db.staff.filter((s) => s.active);
+  const markedToday = db.attendance.filter((a) => a.date === today).length;
+
+  const wrap = h("<div></div>");
+  wrap.appendChild(h(dashHeader("Today · " + db.settings.pgName, "Manager view · " + new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })) +
+    '<div class="grid2 wide">' +
+    '<div class="stat"><div class="v">' + checkIns.length + '</div><div class="k">check-ins today</div></div>' +
+    '<div class="stat ' + (openC.length ? "warn" : "good") + '"><div class="v">' + openC.length + '</div><div class="k">open complaints</div></div>' +
+    '<div class="stat"><div class="v">' + mealsToday.length + '</div><div class="k">meals booked today</div></div>' +
+    '<div class="stat ' + (markedToday >= activeStaff.length && activeStaff.length ? "good" : "warn") + '"><div class="v">' + markedToday + " of " + activeStaff.length + '</div><div class="k">staff attendance marked</div></div>' +
+    "</div></div>"
+  ));
+
+  // flagged readings — one tap to the photo pipeline review surface (D4 wires the photo; the queue exists now)
+  if (flagged.length) {
+    const fc = h('<div class="card"><h2>Meter readings to review</h2><div id="flagBody"></div></div>');
+    const fb = fc.querySelector("#flagBody");
+    flagged.forEach((rd) => {
+      const room = byId("rooms", rd.roomId);
+      const line = h('<div class="item"><div class="grow"><div class="t">' + esc(room ? room.name : "?") + " · " + fmtMonth(rd.month) + "</div>" +
+        '<div class="d">meter ' + rd.prev + " → " + rd.curr + (rd.confidence != null ? " · OCR confidence " + Math.round(rd.confidence * 100) + "%" : "") + "</div></div>" +
+        '<div class="actions"><button class="btn small primary rv">Review</button></div></div>');
+      line.querySelector(".rv").addEventListener("click", () => goRoute("electricity"));
+      fb.appendChild(line);
+    });
+    wrap.appendChild(fc);
+  }
+
+  // today's work list
+  const work = h('<div class="card"><h2>Open work</h2><div class="exc-list"></div></div>');
+  const wl = work.querySelector(".exc-list");
+  let any = false;
+  openC.slice(0, 5).forEach((c) => {
+    any = true;
+    const line = h('<div class="alert-line"><span class="dot ' + (c.priority === "high" ? "bad" : "warn") + '"></span><span>' + esc(c.title) + ' <span class="mutetext">' + esc(c.status === "in_progress" ? "in progress" : "open") + "</span></span></div>");
+    line.addEventListener("click", () => goRoute("complaints"));
+    wl.appendChild(line);
+  });
+  activeStaff.filter((s) => !db.attendance.find((a) => a.staffId === s.id && a.date === today)).forEach((s) => {
+    any = true;
+    const line = h('<div class="alert-line"><span class="dot warn"></span><span>Attendance not marked: ' + esc(s.name) + "</span></div>");
+    line.addEventListener("click", () => goRoute("staff"));
+    wl.appendChild(line);
+  });
+  if (!any) wl.appendChild(h('<div class="empty">✅ All clear — nothing open today.</div>'));
+  wrap.appendChild(work);
+
+  const quick = h('<div class="card"><h2>Jump to</h2><div class="actions" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>');
+  const qa = quick.querySelector(".actions");
+  [["Rent & payments", "rent", "primary"], ["Tenants", "tenants", ""], ["Meals", "meals", ""], ["Complaints", "complaints", ""]].forEach((q) => {
+    const b = h('<button class="btn ' + q[2] + '">' + q[0] + "</button>");
+    b.addEventListener("click", () => goRoute(q[1]));
+    qa.appendChild(b);
+  });
+  wrap.appendChild(quick);
+  root.appendChild(wrap);
+};
+
+/* ---------- tenant: themselves and nothing else ---------- */
+Views.tenantDash = (root) => {
+  const profile = currentProfile();
+  const t = myTenantId() ? byId("tenants", myTenantId()) : null;
+  if (!t) {
+    root.appendChild(h('<div class="card"><div class="empty">Your tenant record is not linked yet. Ask the PG owner to connect your account.</div></div>'));
+    return;
+  }
+  const bed = t.bedId ? byId("beds", t.bedId) : null;
+  const room = bed ? byId("rooms", bed.roomId) : null;
+  const mk = thisMonth();
+  const r = db.rent.find((x) => x.tenantId === t.id && x.month === mk);
+  const bal = r ? rentBalance(r) : null;
+
+  const wrap = h("<div></div>");
+  const head = h(dashHeader("Hi, " + esc(t.name.split(" ")[0]), (room ? esc(room.name) + " · bed " + esc(bed.label) + " · " : "") + "joined " + fmtDate(t.joinedOn)) + "</div>");
+  head.appendChild(h('<div class="d">Aadhaar e-KYC: ' + verifPill(t.aadhaarStatus) + " &nbsp; Police: " + verifPill(t.policeStatus) + "</div>"));
+  wrap.appendChild(head);
+
+  // rent + pay
+  const rc = h('<div class="card"><h2>Your rent · ' + fmtMonth(mk) + '</h2><div class="grid2 wide"></div></div>');
+  const rg = rc.querySelector(".grid2");
+  rg.appendChild(h('<div class="stat ' + (bal == null || bal > 0 ? "warn" : "good") + '"><div class="v">' + (bal == null ? "—" : fmtINR(bal)) + '</div><div class="k">' + (bal == null ? "no bill yet this month" : bal > 0 ? "balance due by " + fmtDate(r.dueDate) : "paid — thank you!") + "</div></div>"));
+  rg.appendChild(h('<div class="stat"><div class="v">' + fmtDate(mk + "-05") + '</div><div class="k">next due date</div></div>'));
+  wrap.appendChild(rc);
+  if (r && bal > 0 && db.settings.ownerVpa) {
+    const payBar = h('<div class="card"><div class="actions" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>');
+    const payBtn = h('<button class="btn primary">Pay ' + fmtINR(bal) + " via UPI</button>");
+    payBtn.addEventListener("click", () => {
+      window.location.href = upiLink(r);
+      setTimeout(() => toast("Opening UPI app — payment goes straight to " + db.settings.ownerVpa), 300);
+    });
+    payBar.querySelector(".actions").appendChild(payBtn);
+    if (r.waiverStatus === "pending") payBar.appendChild(h('<p class="mutetext">Waiver of ' + fmtINR(r.waiverAmount) + " requested — awaiting owner approval.</p>"));
+    wrap.appendChild(payBar);
+  }
+
+  // meals — book or cancel today's own
+  const meals = db.mealBookings.filter((x) => x.tenantId === t.id && x.date === todayISO() && x.status === "booked");
+  const mc = h('<div class="card"><h2>Today\'s meals</h2><p class="sub">' + (meals.length ? esc(meals.map((x) => x.meal).join(", ")) : "nothing booked for today") + "</p><div class=\"actions\" style=\"display:flex;gap:8px;flex-wrap:wrap\"></div></div>");
+  const mAct = mc.querySelector(".actions");
+  ["breakfast", "lunch", "dinner"].forEach((meal) => {
+    const booked = meals.find((x) => x.meal === meal);
+    const b = h('<button class="btn small ' + (booked ? "" : "primary") + '">' + (booked ? "✓ " + meal + " (cancel)" : "+ " + meal) + "</button>");
+    b.addEventListener("click", () => {
+      if (booked) {
+        commitRecord("mealBookings", booked, "delete", "cancel").then(() => render()).catch(saveError);
+      } else {
+        commitRecord("mealBookings", { tenantId: t.id, date: todayISO(), meal: meal, status: "booked" }, "create", "book").then(() => render()).catch(saveError);
+      }
+    });
+    mAct.appendChild(b);
+  });
+  wrap.appendChild(mc);
+
+  // receipts
+  const myR = db.receipts.filter((x) => x.tenantId === t.id).sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1));
+  const rcpCard = h('<div class="card"><h2>Your receipts</h2><div class="rb"></div></div>');
+  const rb = rcpCard.querySelector(".rb");
+  if (!myR.length) rb.appendChild(h('<div class="empty">No receipts yet.</div>'));
+  myR.slice(0, 4).forEach((x) => {
+    const line = h('<div class="item"><div class="grow"><div class="t">' + esc(x.no) + " · " + fmtINR(x.amount) + "</div>" +
+      '<div class="d">' + esc(x.note) + " · " + fmtDate(x.paidOn) + '</div></div><div class="actions"><button class="btn small vw">View</button></div></div>');
+    line.querySelector(".vw").addEventListener("click", () => showReceipt(x));
+    rb.appendChild(line);
+  });
+  wrap.appendChild(rcpCard);
+
+  // complaints — open and track their own
+  const myC = db.complaints.filter((x) => x.tenantId === t.id);
+  const cc = h('<div class="card"><h2>Your complaints</h2><div class="cl"></div>' +
+    '<button class="btn primary addc">Report a problem</button></div>');
+  const cl = cc.querySelector(".cl");
+  if (!myC.length) cl.appendChild(h('<div class="empty">none — all good</div>'));
+  myC.forEach((c) => {
+    cl.appendChild(h('<div class="item"><div class="grow"><div class="t">' + esc(c.title) + " " + pill(c.status === "in_progress" ? "in progress" : c.status, c.status === "resolved" ? "good" : "warn") + "</div>" +
+      '<div class="d">opened ' + fmtDate(c.openedOn) + "</div></div></div>"));
+  });
+  cc.querySelector(".addc").addEventListener("click", () => {
+    openForm("Report a problem", [
+      { key: "title", label: "What is the problem?", required: true },
+      { key: "priority", label: "How urgent?", type: "select", options: [{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }] },
+      { key: "details", label: "Details", type: "textarea" },
+    ], {}, (v) => {
+      commitRecord("complaints", {
+        tenantId: t.id, propId: room ? room.propId : null, title: v.title, details: v.details,
+        priority: v.priority, status: "open", openedOn: todayISO(), resolvedOn: null, notes: [],
+      }, "create", "Complaint opened: " + v.title).then(() => { closeModal(); render(); }).catch(saveError);
+    });
+  });
+  wrap.appendChild(cc);
+
+  // agreement
+  const ag = db.agreements.filter((a) => a.tenantId === t.id).slice(-1)[0];
+  wrap.appendChild(h('<div class="card"><h2>Your agreement</h2><p class="sub">' +
+    (ag ? "Signed by " + esc(ag.signedName) + " on " + fmtDateTime(ag.signedAt) + " · " + fmtINR(ag.rent) + "/month" : "not signed yet") + "</p></div>"));
+
+  wireHistory(wrap);
+  root.appendChild(wrap);
+};
