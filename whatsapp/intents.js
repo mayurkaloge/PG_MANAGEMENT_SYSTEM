@@ -154,7 +154,19 @@ function complaintReply(complaintId) {
   return "Complaint #" + String(complaintId).slice(0, 8) + " recorded — the manager will follow up. You can quote this reference.";
 }
 
-function meterPhotoReply() {
+/* D4: the reply is honest about the pipeline outcome — verified reads say
+   so, flagged reads say the manager will check, and a photo without the
+   OCR environment (or an unreadable one) falls back to the intake line. */
+function meterPhotoReply(outcome) {
+  if (!outcome) {
+    return "Got your meter photo — it will be reviewed before it becomes a charge. Thank you!";
+  }
+  if (outcome.status === "verified") {
+    return "Meter photo received — reading " + outcome.value + " looks good and will be processed automatically.";
+  }
+  if (outcome.status === "flagged") {
+    return "Meter photo received — our reading (" + outcome.value + ") needs a manager to double-check it before it becomes a charge. Thank you!";
+  }
   return "Got your meter photo — it will be reviewed before it becomes a charge. Thank you!";
 }
 

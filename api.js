@@ -192,6 +192,16 @@ async function rpc(fn, args) {
   return data;
 }
 
+/* ---------- D4 meter-photo evidence ---------- */
+/* A short-lived signed URL for a meter photo in the private meter-photos
+   bucket — the reviewer's browser fetches it directly; the photo itself is
+   never public and the URL expires with the review session's need. */
+async function photoUrl(path) {
+  const { data, error } = await sb().storage.from("meter-photos").createSignedUrl(path, 600);
+  if (error) throw error;
+  return data.signedUrl;
+}
+
 /* ---------- live sync (poll) ---------- */
 let _syncTimer = null;
 let _lastSnapshot = "";
@@ -232,6 +242,7 @@ const api = {
   ConflictError, AuthError, pgmConfig, pgmConfigured,
   getSession, signInPassword, signInOtp, verifyOtp, signOut, fetchProfile, cachedProfile,
   fetchCollection, fetchAll, insertRow, updateRow, updateRowUnchecked, deleteRow, rpc, saveSettingsRow,
+  photoUrl,
   startSync, stopSync, markSynced,
   /* test hook: drop the cached client so a test can inject a fresh stub */
   __resetClient: () => { _client = null; },

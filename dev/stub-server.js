@@ -108,10 +108,16 @@ function seed() {
   });
   receiptSeq = 1;
 
-  // one flagged reading → shows in manager review + owner exceptions
+  // one flagged reading → shows in manager review + owner exceptions.
+  // Both carry a stub "photo" (an SVG meter LCD) so the D4 review surface
+  // has real evidence to render through the signed-URL path.
+  const photo1 = "stub/readings/" + monthKey(0) + "/rm101-lcd.svg";
+  const photo2 = "stub/readings/" + monthKey(0) + "/rm201-lcd.svg";
+  photoStore.set(photo1, meterSvg("12330"));
+  photoStore.set(photo2, meterSvg("1025?"));
   db.readings.push(
-    { id: uuid(), room_id: room1, month: monthKey(0), prev: 12050, curr: 12330, status: "verified", confidence: 0.98, photo_url: null, amount: null, created_by: null, created_at: iso(new Date()), updated_at: iso(new Date()) },
-    { id: uuid(), room_id: room2, month: monthKey(0), prev: 8010, curr: 10250, status: "flagged", confidence: 0.61, photo_url: null, amount: null, created_by: null, created_at: iso(new Date()), updated_at: iso(new Date()) },
+    { id: uuid(), room_id: room1, month: monthKey(0), prev: 12050, curr: 12330, rate: 9, status: "verified", confidence: 0.98, photo_url: photo1, extracted_value: 12330, amount: null, created_by: null, created_at: iso(new Date()), updated_at: iso(new Date()) },
+    { id: uuid(), room_id: room2, month: monthKey(0), prev: 8010, curr: 10250, rate: 9, status: "flagged", confidence: 0.61, photo_url: photo2, extracted_value: 1025, amount: null, created_by: null, created_at: iso(new Date()), updated_at: iso(new Date()) },
   );
   db.charges.push({ id: uuid(), room_id: room1, month: monthKey(-1), tenant_id: tArjun, amount: 240, status: "applied", created_at: iso(new Date()) });
 
@@ -229,6 +235,71 @@ function rpcApproveWaiver(user, args) {
   audit("rent", rent.id, "approval", user.id, "Waiver " + (args.p_approved ? "approved" : "rejected") + ": " + (tenant ? tenant.name : "") + " · ₹" + rent.waiver_amount);
   return null;
 }
+
+/* ---------- D4 meter pipeline RPCs (mirror 00007_meter_pipeline.sql) ---------- */
+function rpcReviewReading(user, args) {
+  const rd = db.readings.find((r) => r.id === args.p_reading_id);
+  if (!rd) return sendErr(404, "Reading not found");
+  if (user.role === "tenant") return sendErr(403, "Not permitted");
+  const action = args.p_action;
+  if (!["approve", "correct", "reject"].includes(action)) return sendErr(422, "action must be approve, correct or reject");
+  if (rd.status !== "flagged") return sendErr(409, "Only flagged readings can be reviewed (reading is " + rd.status + ")");
+  if (action === "reject") {
+    rd.status = "rejected";
+    rd.reviewed_by = user.id; rd.reviewed_at = iso(new Date());
+    audit("readings", rd.id, "approval", user.id, "Reading rejected — photo kept as evidence");
+    return null;
+  }
+  if (action === "correct") {
+    const v = Number(args.p_corrected_value);
+    if (!Number.isInteger(v) || v < 0) return sendErr(422, "A correction needs a non-negative integer value");
+    if (v < rd.prev) return sendErr(422, "Corrected reading " + v + " is below the previous reading " + rd.prev);
+    rd.curr = v;
+  }
+  rd.status = "verified";
+  rd.reviewed_by = user.id; rd.reviewed_at = iso(new Date());
+  const verb = action === "approve" ? "approved" : action === "correct" ? "corrected" : "rejected";
+  audit("readings", rd.id, "approval", user.id, "Flagged reading " + verb + ": meter " + rd.prev + " → " + rd.curr);
+  return null;
+}
+
+function rpcPostReadingCharges(user, args) {
+  const rd = db.readings.find((r) => r.id === args.p_reading_id);
+  if (!rd) return sendErr(404, "Reading not found");
+  if (rd.status !== "verified") return sendErr(409, "Charges post from verified readings only (reading is " + rd.status + ")");
+  const rate = (db.settings[0] && db.settings[0].elec_rate) || 0;
+  const units = rd.curr - rd.prev;
+  const amount = Math.round(units * rate);
+  const occupants = db.tenants.filter((t) => {
+    const bed = db.beds.find((b) => b.id === t.bed_id);
+    return t.status === "active" && bed && bed.room_id === rd.room_id;
+  });
+  if (!occupants.length) return sendErr(422, "No active tenants in room — nothing to charge");
+  occupants.forEach((t) => {
+    db.charges.push({
+      id: uuid(), room_id: rd.room_id, month: rd.month, tenant_id: t.id,
+      amount: Math.ceil(amount / occupants.length), status: "applied", created_at: iso(new Date()),
+    });
+  });
+  rd.status = "charged";
+  audit("readings", rd.id, "update", user.id,
+    "Reading charged: " + units + " units · ₹" + amount + " split across " + occupants.length + " occupied bed(s)");
+  return occupants.length;
+}
+
+/* ---------- meter-photo storage (dev stand-in for the private bucket) ---------- */
+/* SVG "LCD photos" so the review surface has real evidence to render. */
+const photoStore = new Map(); // path → svg bytes
+const signedPaths = new Map(); // token → path (the dev "signed URL" registry)
+function meterSvg(digits) {
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="140" viewBox="0 0 320 140">' +
+    '<rect width="320" height="140" fill="#1c1c1c"/>' +
+    '<rect x="10" y="10" width="300" height="52" rx="6" fill="#0b0b0b" stroke="#3a3a3a"/>' +
+    '<text x="160" y="50" text-anchor="middle" font-family="monospace" font-size="34" fill="#7cfc00" letter-spacing="6">' + digits + "</text>" +
+    '<text x="160" y="104" text-anchor="middle" font-family="monospace" font-size="13" fill="#9a9a9a">kWh · meter photo (stub)</text>' +
+    "</svg>";
+}
+
 function sendErr(code, message) {
   const err = new Error(message);
   err.code = code;
@@ -301,6 +372,8 @@ function handleRest(req, res, url, body) {
     try {
       if (fn === "record_payment") return send(res, 200, rpcRecordPayment(u, body));
       if (fn === "approve_waiver") return send(res, 200, rpcApproveWaiver(u, body));
+      if (fn === "review_reading") return send(res, 200, rpcReviewReading(u, body));
+      if (fn === "post_reading_charges") return send(res, 200, rpcPostReadingCharges(u, body));
     } catch (err) { return send(res, err.code || 500, { message: err.message }); }
     return send(res, 404, { message: "rpc not stubbed: " + fn });
   }
@@ -366,6 +439,29 @@ const server = http.createServer((req, res) => {
     try {
       if (url.pathname.startsWith("/auth/")) return handleAuth(req, res, url, body);
       if (url.pathname.startsWith("/rest/")) return handleRest(req, res, url, body);
+      if (url.pathname.startsWith("/storage/v1/object/sign/meter-photos/") && req.method === "POST") {
+        /* dev stand-in for the private bucket: a token-gated signed path.
+           The client POSTs /storage/v1/object/sign/meter-photos/<path> with
+           {expiresIn} and prepends its storage base (…/storage/v1) to the
+           returned signedURL, so both sides are relative to that base. */
+        const u = userFromReq(req);
+        if (!u) return send(res, 401, { message: "sign in first" });
+        const token = uuid();
+        const p = decodeURIComponent(url.pathname.replace("/storage/v1/object/sign/meter-photos/", ""));
+        signedPaths.set(token, p);
+        return send(res, 200, { signedURL: "/object/sign/meter-photos/" + p.split("/").map(encodeURIComponent).join("/") + "?token=" + token });
+      }
+      if (url.pathname.startsWith("/storage/v1/object/sign/meter-photos/")) {
+        const token = (url.searchParams.get("token") || "");
+        const p = decodeURIComponent(url.pathname.replace("/storage/v1/object/sign/meter-photos/", ""));
+        if (!signedPaths.has(token) || signedPaths.get(token) !== p) {
+          return send(res, 403, { message: "expired or unknown signed URL" });
+        }
+        const svg = photoStore.get(p);
+        if (!svg) return send(res, 404, { message: "photo not found" });
+        res.writeHead(200, { "content-type": "image/svg+xml" });
+        return res.end(svg);
+      }
       if (url.pathname === "/config.js") {
         // same origin serves the app and the API, so the dev config is
         // origin-relative — works on localhost and through a preview URL
