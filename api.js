@@ -209,7 +209,7 @@ async function fetchAll() {
 async function insertRow(collection, record) {
   const table = COLLECTION_TABLE[collection];
   const { data, error } = await sb().from(table)
-    .insert(stripServerFields(record))
+    .insert(toSnakeRow(stripServerFields(record)))
     .select();
   if (error) throw error;
   if (!data || !data.length) throw new Error("Server accepted the insert but returned no row.");
