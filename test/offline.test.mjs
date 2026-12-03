@@ -342,6 +342,18 @@ test("same-origin GETs keep network-first with cache fallback", async () => {
   assert.deepEqual(w.puts, ["https://app.example/app.js"], "a successful network response is cached");
 });
 
+test("same-origin Supabase service paths are never intercepted — a self-hosted backend can share the app's origin", () => {
+  const w = workerSandbox();
+  for (const url of [
+    "https://app.example/rest/v1/tenants?select=*",
+    "https://app.example/auth/v1/user",
+    "https://app.example/storage/v1/object/public/avatars/x.png",
+  ]) {
+    const ev = w.fetchEvent({ method: "GET", url });
+    assert.equal(ev.responses.length, 0, url + " must reach the network default");
+  }
+});
+
 /* ---------- update prompt wiring ---------- */
 
 function fakeServiceWorker(initialController) {
