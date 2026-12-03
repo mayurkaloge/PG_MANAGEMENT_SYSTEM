@@ -72,6 +72,70 @@ ConflictError.prototype = Object.create(Error.prototype);
 function AuthError(message) { this.name = "AuthError"; this.message = message || "Sign-in failed."; }
 AuthError.prototype = Object.create(Error.prototype);
 
+/* ---------- error classification (OD-2 Deliverable A) ---------- */
+/* One classifier for every failed mutation, consumed by the save() choke point
+   in store.js so failure copy is decided in exactly one place. Kinds:
+     offline    — the request never reached the server (fetch/network failure)
+     conflict   — stale updated_at; the caller keeps the ConflictError modal
+     denied     — Postgres/PostgREST refused this role (42501, PGRST auth codes)
+     unexpected — everything else; shown with a short code and a Retry button */
+function classifyError(err) {
+  const name = (err && err.name) || "";
+  const code = err && err.code ? String(err.code) : "";
+  const msg = String((err && err.message) || "");
+  if (name === "ConflictError") return "conflict";
+  if (name === "AuthError") return "denied";
+  if (code === "42501" || code === "28P01" || /^PGRST30[0-9]$/.test(code)) return "denied";
+  if (/row-level security|permission denied|insufficient privilege|not permitted|only the owner/i.test(msg)) return "denied";
+  if (name === "TypeError" || name === "AuthRetryableFetchError" ||
+      /failed to fetch|fetch failed|networkerror|network error|load failed|offline/i.test(msg)) return "offline";
+  return "unexpected";
+}
+
+function shortErrorCode(err) {
+  if (err && err.code) return String(err.code).slice(0, 12);
+  if (err && err.status) return "HTTP " + err.status;
+  return "unknown";
+}
+
+/* Plain-language copy per class, per the OD-2 spec. `retry` marks the classes
+   where offering a Retry button can safely re-run the same save. Offline's
+   retry belongs to the offline write queue, not to this toast. */
+function describeSaveError(err, role) {
+  const kind = classifyError(err);
+  if (kind === "offline") return { kind, message: "You're offline — we'll retry.", retry: false };
+  if (kind === "denied") {
+    return {
+      kind,
+      message: role ? "Your " + role + " doesn't have permission for this action."
+                    : "Your account doesn't have permission for this action.",
+      retry: false,
+    };
+  }
+  if (kind === "conflict") {
+    return { kind, message: (err && err.message) || "This record changed elsewhere.", retry: false };
+  }
+  const summary = String((err && err.message) || "Unexpected error").slice(0, 120);
+  return {
+    kind,
+    message: "Could not save — " + summary + " (code " + shortErrorCode(err) + "). Your change was not applied.",
+    retry: true,
+  };
+}
+
+/* ---------- connection status (OD-2 Deliverable A) ---------- */
+/* The live-sync poll is the app's heartbeat: when it starts failing the user
+   must see it (connection banner), not find it in the console. Listeners fire
+   only on state change so the banner never flickers on every failed tick. */
+let _connListeners = [];
+let _connOk = null;
+function onConnectionChange(fn) { _connListeners.push(fn); }
+function notifyConnection(ok) {
+  if (_connOk === ok) return;
+  _connOk = ok;
+  _connListeners.forEach((fn) => fn(ok));
+}
+
 /* ---------- auth ---------- */
 async function getSession() {
   const { data, error } = await sb().auth.getSession();
@@ -127,12 +191,15 @@ async function fetchCollection(collection) {
    volumes make a full load per refresh reasonable; per-row writes keep it so. */
 async function fetchAll() {
   const out = { settings: null };
-  const promises = LIST_COLLECTIONS.map((c) => fetchCollection(c).then((rows) => { out[c] = rows; }));
-  promises.push(
-    sb().from("settings").select("*").eq("id", 1).maybeSingle()
-      .then(({ data, error }) => { if (error) throw error; out.settings = data ? mapRow(data) : null; })
-  );
-  await Promise.all(promises);
+  /* every job is its own async fn so a sync throw (e.g. an unconfigured client)
+     becomes a rejection Promise.all collects — never an orphaned rejection */
+  const jobs = LIST_COLLECTIONS.map((c) => (async () => { out[c] = await fetchCollection(c); })());
+  jobs.push((async () => {
+    const { data, error } = await sb().from("settings").select("*").eq("id", 1).maybeSingle();
+    if (error) throw error;
+    out.settings = data ? mapRow(data) : null;
+  })());
+  await Promise.all(jobs);
   return out;
 }
 
@@ -223,8 +290,10 @@ function startSync(onRefresh, intervalMs) {
         _lastSnapshot = snap;
         onRefresh(data, { first });
       }
+      notifyConnection(true);
     } catch (err) {
       console.error("live sync poll failed:", err.message);
+      notifyConnection(false);
     }
   }, intervalMs || 5000);
 }
@@ -243,8 +312,11 @@ const api = {
   getSession, signInPassword, signInOtp, verifyOtp, signOut, fetchProfile, cachedProfile,
   fetchCollection, fetchAll, insertRow, updateRow, updateRowUnchecked, deleteRow, rpc, saveSettingsRow,
   photoUrl,
-  startSync, stopSync, markSynced,
+  startSync, stopSync, markSynced, onConnectionChange,
+  classifyError, describeSaveError,
   /* test hook: drop the cached client so a test can inject a fresh stub */
   __resetClient: () => { _client = null; },
+  /* test hook: pin a profile so error copy can be asserted without sign-in */
+  __setProfile: (p) => { _profile = p; },
 };
 if (typeof module !== "undefined" && module.exports) module.exports = api;

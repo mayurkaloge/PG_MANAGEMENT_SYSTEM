@@ -104,11 +104,18 @@ function myTenantId() {
   return p && p.role === "tenant" ? p.tenantId : null;
 }
 
-/* Standard failure surface for a save the server refused: visible toast,
-   console detail, and a resync so the cache cannot drift from the server. */
-function saveError(err) {
+/* Standard failure surface for a save the server refused: the classifier maps
+   the error once, here, to readable copy — never a raw Postgres/PostgREST
+   message — plus a resync so the cache cannot drift from the server. */
+function saveError(err, retrySave) {
   console.error("Save failed:", err);
-  toast(err && err.message ? err.message : "Could not save — please try again.");
+  if (err && err.name === "ConflictError") { conflictPrompt(); return; }
+  const d = api.describeSaveError(err, (currentProfile() || {}).role);
+  if (d.retry && typeof retrySave === "function") {
+    toast(d.message, { label: "Retry", onClick: retrySave });
+  } else {
+    toast(d.message); // offline's automatic retry belongs to the write queue (OD-2 PR 2)
+  }
   refreshFromServer();
 }
 
@@ -133,6 +140,12 @@ async function refreshFromServer() {
 }
 
 function startLiveSync() {
+  /* Sync-poll failures surface as a quiet banner (index.html #connbanner),
+     not console-only — the poll is this session's heartbeat. */
+  api.onConnectionChange((ok) => {
+    const el = document.getElementById("connbanner");
+    if (el) el.hidden = !!ok;
+  });
   api.startSync((data, meta) => {
     Object.assign(db, data);
     if (!db.settings) db.settings = blankDB().settings;
@@ -158,6 +171,10 @@ function commitRecord(collection, record, action, label) {
       const i = coll.findIndex((r) => r.id === temp.id);
       if (i >= 0) coll[i] = saved;
       return saved;
+    }).catch((err) => {
+      const i = coll.findIndex((r) => r.id === temp.id);
+      if (i >= 0) coll.splice(i, 1); // undo the optimistic insert
+      throw err;
     });
   }
   if (action === "delete") {
@@ -189,13 +206,57 @@ function commitRecord(collection, record, action, label) {
 function logAction() { /* server-owned audit trail */ }
 
 /* Fire-and-forget save surface for views: optimistic UI first, and a server
-   failure surfaces as a toast + resync — never a silent loss. */
-function handleSaveError(err) {
-  if (err && err.name === "ConflictError") conflictPrompt();
-  else saveError(err);
+   failure surfaces through the mapped error surface — never a silent loss.
+   A retriable failure (unexpected) offers a Retry that re-runs this exact save. */
+function handleSaveError(err, retrySave) {
+  saveError(err, retrySave);
 }
 function save(collection, record, action, label) {
-  return commitRecord(collection, record, action, label).catch(handleSaveError);
+  return commitRecord(collection, record, action, label)
+    .catch((err) => handleSaveError(err, () => save(collection, record, action, label)));
+}
+
+/* ---------- multi-record flows (OD-2 Deliverable A) ---------- */
+/* A flow is an ordered list of server writes that only make sense together
+   (move-in = tenant + bed + booking). If a step fails, earlier steps have
+   already landed — report exactly what completed, name the mapped reason, and
+   offer a resume that re-runs from the failed step. Never a silent partial
+   state; the modal's Resume owns recovery, so no toast-level Retry competes
+   with it. */
+function runFlow(name, steps, onDone) {
+  const completed = [];
+  function runFrom(i) {
+    if (i >= steps.length) { if (onDone) onDone(); return Promise.resolve(); }
+    return Promise.resolve()
+      .then(steps[i].run)
+      .then(() => { completed.push(steps[i].label); return runFrom(i + 1); })
+      .catch((err) => {
+        handleSaveError(err);
+        partialStateModal(name, completed, steps.slice(i), api.describeSaveError(err, (currentProfile() || {}).role).message, () => runFrom(i));
+      });
+  }
+  return runFrom(0);
+}
+
+/* The partial-state report: what landed, what did not, why, and a Resume. */
+function partialStateModal(name, completed, remaining, reason, resume) {
+  const body = h('<div class="flowreport"></div>');
+  body.appendChild(h("<p><b>What happened:</b> " + esc(reason) + "</p>"));
+  if (completed.length) {
+    body.appendChild(h("<p><b>Completed:</b> " + completed.map(esc).join(" · ") + "</p>"));
+  } else {
+    body.appendChild(h("<p><b>Completed:</b> nothing yet.</p>"));
+  }
+  body.appendChild(h("<p><b>Not applied:</b> " + remaining.map((s) => esc(s.label)).join(" · ") + "</p>"));
+  const actions = h('<div class="modalactions"></div>');
+  const resumeBtn = h('<button type="button" class="btn primary" id="flowResume">Resume</button>');
+  resumeBtn.addEventListener("click", () => { closeModal(); resume(); });
+  actions.appendChild(resumeBtn);
+  const closeBtn = h('<button type="button" class="btn" id="flowClose">Close</button>');
+  closeBtn.addEventListener("click", closeModal);
+  actions.appendChild(closeBtn);
+  body.appendChild(actions);
+  infoModal(name + " — partially completed", body);
 }
 
 /* Settings singleton: update the row, inserting it on a fresh project. */
@@ -412,4 +473,9 @@ function actorLabel(actorUuid) {
   const p = currentProfile();
   if (p && p.userId === actorUuid) return p.role + " (you)";
   return actorUuid.slice(0, 8) + "…";
+}
+
+/* Node test surface (the browser loads these as globals via index.html). */
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { save, commitRecord, handleSaveError, saveError, runFlow, __setDB: (d) => { db = d; }, __db: () => db };
 }

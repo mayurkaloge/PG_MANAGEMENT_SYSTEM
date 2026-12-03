@@ -9,12 +9,21 @@ function h(html) {
   t.innerHTML = html.trim();
   return t.content.firstElementChild;
 }
-function toast(msg) {
+function toast(msg, action) {
   let el = document.getElementById("toast");
   el.textContent = msg;
+  const oldBtn = el.querySelector("button");
+  if (oldBtn) oldBtn.remove();
+  if (action) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = action.label || "Retry";
+    btn.addEventListener("click", () => { el.classList.remove("show"); action.onClick(); });
+    el.appendChild(btn);
+  }
   el.classList.add("show");
   clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.remove("show"), 2600);
+  el._t = setTimeout(() => el.classList.remove("show"), 6000);
 }
 
 /* ---------- modal ---------- */
@@ -422,11 +431,14 @@ function moveInFromBooking(b) {
       id: uid("ten"), name: b.name, phone: b.phone, bedId: v.bedId, joinedOn: v.joinedOn,
       status: "active", aadhaarStatus: "pending", policeStatus: "pending", aadhaarRef: "", policeRef: "", notes: "Moved in from booking",
     };
-    save("tenants", t, "create", "Tenant moved in: " + b.name);
     const bed = byId("beds", v.bedId);
-    save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + b.name);
-    save("bookings", Object.assign({}, b, { status: "moved-in" }), "update", "Booking converted to move-in: " + b.name);
-    closeModal(); toast(b.name + " moved in. Remember Aadhaar/police verification."); render();
+    runFlow("Move in " + b.name, [
+      { label: "Tenant created", run: () => save("tenants", t, "create", "Tenant moved in: " + b.name) },
+      { label: "Bed " + bed.label + " occupied", run: () => save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + b.name) },
+      { label: "Booking marked moved-in", run: () => save("bookings", Object.assign({}, b, { status: "moved-in" }), "update", "Booking converted to move-in: " + b.name) },
+    ], () => {
+      closeModal(); toast(b.name + " moved in. Remember Aadhaar/police verification."); render();
+    });
   }, "Move in");
 }
 
@@ -472,10 +484,11 @@ Views.tenants = (root) => {
       { key: "notes", label: "Notes", type: "textarea" },
     ], {}, (v) => {
       const t = Object.assign({ id: uid("ten"), status: "active", aadhaarStatus: "pending", policeStatus: "pending", aadhaarRef: "", policeRef: "" }, v);
-      save("tenants", t, "create", "Tenant moved in: " + v.name);
       const bed = byId("beds", v.bedId);
-      save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + v.name);
-      closeModal(); render();
+      runFlow("Move in " + v.name, [
+        { label: "Tenant created", run: () => save("tenants", t, "create", "Tenant moved in: " + v.name) },
+        { label: "Bed " + bed.label + " occupied", run: () => save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + v.name) },
+      ], () => { closeModal(); render(); });
     });
   });
   root.appendChild(wrap);
@@ -553,10 +566,12 @@ function checkOut(t, done) {
     { key: "leftOn", label: "Check-out date", type: "date", value: todayISO(), required: true },
     { key: "dues", label: "Pending dues cleared?", type: "select", options: [{ value: "yes", label: "Yes, no dues" }, { value: "adjust", label: "Adjust from deposit" }] },
   ], {}, (v) => {
-    save("tenants", Object.assign({}, t, { status: "checked_out", checkedOutOn: v.leftOn }), "update", "Tenant checked out: " + t.name + " (" + fmtDate(v.leftOn) + ")");
+    const steps = [
+      { label: "Tenant checked out", run: () => save("tenants", Object.assign({}, t, { status: "checked_out", checkedOutOn: v.leftOn }), "update", "Tenant checked out: " + t.name + " (" + fmtDate(v.leftOn) + ")") },
+    ];
     const bed = t.bedId ? byId("beds", t.bedId) : null;
-    if (bed) save("beds", Object.assign({}, bed, { status: "vacant" }), "update", "Bed " + bed.label + " vacant after check-out of " + t.name);
-    closeModal(); done();
+    if (bed) steps.push({ label: "Bed " + bed.label + " vacant", run: () => save("beds", Object.assign({}, bed, { status: "vacant" }), "update", "Bed " + bed.label + " vacant after check-out of " + t.name) });
+    runFlow("Check out " + t.name, steps, () => { closeModal(); done(); });
   }, "Check out");
 }
 
@@ -989,15 +1004,21 @@ Views.staff = (root) => {
       initial[f.key] = a ? a.status : "skip";
     });
     openForm("Attendance · " + fmtDate(todayISO()), fields, initial, (vals) => {
+      const steps = [];
       fields.forEach((f) => {
         const v = vals[f.key];
         if (v === "skip") return;
         const existing = db.attendance.find((x) => x.staffId === f.key && x.date === todayISO());
         const rec = { id: existing ? existing.id : uid("att"), staffId: f.key, date: todayISO(), status: v };
-        if (existing) save("attendance", rec, "update", "Attendance updated: " + displayName("staff", f.key) + " · " + v);
-        else save("attendance", rec, "create", "Attendance: " + displayName("staff", f.key) + " · " + v);
+        const label = displayName("staff", f.key) + " · " + v;
+        steps.push({
+          label,
+          run: () => existing
+            ? save("attendance", rec, "update", "Attendance updated: " + label)
+            : save("attendance", rec, "create", "Attendance: " + label),
+        });
       });
-      closeModal(); render();
+      runFlow("Attendance · " + fmtDate(todayISO()), steps, () => { closeModal(); render(); });
     });
   });
 
