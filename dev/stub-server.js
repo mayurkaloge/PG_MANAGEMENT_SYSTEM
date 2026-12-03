@@ -287,6 +287,98 @@ function rpcPostReadingCharges(user, args) {
   return occupants.length;
 }
 
+/* ---------- OD-2 Deliverable D: V1 backup import (demo mirror of 00009) ---------- */
+let v1ImportedHashes = new Set();
+function rpcImportV1(user, args) {
+  if (!user || user.role !== "owner") return sendErr(403, "importing a V1 backup requires the owner role");
+  const b = args && args.p_backup;
+  if (!b || typeof b !== "object" || String(b.version) !== "1") {
+    return sendErr(422, "this file is not a V1 backup (expected a version-1 export)");
+  }
+  const hash = crypto.createHash("sha256").update(JSON.stringify(b)).digest("hex");
+  if (v1ImportedHashes.has(hash)) {
+    return sendErr(409, "this V1 backup has already been imported into this project");
+  }
+  const V = (c) => (Array.isArray(b[c]) ? b[c] : []);
+  const counts = {};
+  const now = iso(new Date());
+  const m = { properties: {}, rooms: {}, beds: {}, tenants: {}, rent: {}, staff: {} }; // v1 id → stub id
+
+  const S = db.settings[0] || (db.settings[0] = { id: 1 });
+  if (b.settings) {
+    ["pgName|pg_name", "ownerName|owner_name", "ownerVpa|owner_vpa", "elecRate|elec_rate", "mealPrice|meal_price"].forEach((pair) => {
+      const [from, to] = pair.split("|");
+      if (b.settings[from] != null) S[to] = b.settings[from];
+    });
+  }
+
+  V("properties").forEach((r) => { const id = uuid(); m.properties[r.id] = id; db.properties.push({ id, name: r.name || "", address: r.address || "", notes: r.notes || "", created_at: now }); });
+  counts.properties = V("properties").length;
+  V("rooms").forEach((r) => { const id = uuid(); m.rooms[r.id] = id; db.rooms.push({ id, prop_id: m.properties[r.propId], name: r.name || "", floor: r.floor ?? null, notes: r.notes || "", created_at: now }); });
+  counts.rooms = V("rooms").length;
+  V("beds").forEach((r) => { const id = uuid(); m.beds[r.id] = id; db.beds.push({ id, room_id: m.rooms[r.roomId], label: r.label || "", status: r.status || "vacant", rent: r.rent ?? null, notes: r.notes || "", created_at: now }); });
+  counts.beds = V("beds").length;
+  V("tenants").forEach((r) => {
+    const id = uuid(); m.tenants[r.id] = id;
+    db.tenants.push({
+      id, name: r.name || "", phone: r.phone || "", bed_id: r.bedId ? m.beds[r.bedId] : null,
+      joined_on: r.joinedOn || today(0), checked_out_on: r.leftOn || null,
+      status: r.status === "left" ? "checked_out" : (r.status || "active"),
+      aadhaar_status: r.aadhaarStatus || "pending", police_status: r.policeStatus || "pending",
+      notes: r.notes || "", created_at: now,
+    });
+  });
+  counts.tenants = V("tenants").length;
+  V("bookings").forEach((r) => db.bookings.push({ id: uuid(), type: r.type || "enquiry", name: r.name || "", phone: r.phone || "", prop_id: r.propId ? m.properties[r.propId] : null, start_date: r.startDate || null, rent: r.rent ?? null, status: r.status || "new", notes: r.notes || "", created_at: now }));
+  counts.bookings = V("bookings").length;
+  V("agreements").forEach((r) => db.agreements.push({ id: uuid(), tenant_id: m.tenants[r.tenantId], start_date: r.startDate, end_date: r.endDate || null, rent: r.rent || 0, deposit: r.deposit || 0, terms: r.terms || "", signed_name: r.signedName || "", signed_at: r.signedAt || null, method: r.method || "consent", consent: !!r.consent, created_at: now }));
+  counts.agreements = V("agreements").length;
+  V("rent").forEach((r) => {
+    const id = uuid(); m.rent[r.id] = id;
+    db.rent.push({
+      id, tenant_id: m.tenants[r.tenantId], month: r.month, due: r.due || 0, extras: 0,
+      paid_amount: r.paidAmount || 0, status: r.status || "pending",
+      due_date: r.dueDate || (r.month + "-05"), paid_on: r.paidOn || null, method: r.method || null,
+      waiver_status: r.waiverStatus || "none", waiver_amount: r.waiverAmount || 0, waiver_note: r.waiverNote || "",
+      notes: r.notes || "", created_at: now, updated_at: now,
+    });
+  });
+  counts.rent = V("rent").length;
+  V("receipts").forEach((r) => db.receipts.push({ id: uuid(), no: r.no, tenant_id: m.tenants[r.tenantId], rent_id: m.rent[r.rentId], amount: r.amount, paid_on: r.paidOn || today(0), method: r.method || "", note: r.note || "", created_at: now }));
+  counts.receipts = V("receipts").length;
+  const maxReceipt = V("receipts").reduce((mx, r) => Math.max(mx, Number(String(r.no || "").replace(/\D/g, "")) || 0), 0);
+  receiptSeq = Math.max(receiptSeq, maxReceipt);
+  V("readings").forEach((r) => db.readings.push({ id: uuid(), room_id: m.rooms[r.roomId], month: r.month, prev: r.prev || 0, curr: r.curr || 0, rate: r.rate || 0, status: "submitted", confidence: null, photo_url: null, extracted_value: null, amount: null, created_by: null, created_at: now, updated_at: now }));
+  counts.readings = V("readings").length;
+  V("mealsMenu").forEach((r) => db.meals_menu.push({ id: uuid(), day: r.day, breakfast: r.breakfast || "", lunch: r.lunch || "", dinner: r.dinner || "", created_at: now }));
+  counts.mealsMenu = V("mealsMenu").length;
+  V("mealBookings").forEach((r) => db.meal_bookings.push({ id: uuid(), tenant_id: m.tenants[r.tenantId], date: r.date, meal: r.meal, status: r.status || "booked", created_at: now }));
+  counts.mealBookings = V("mealBookings").length;
+  V("mealPasses").forEach((r) => db.meal_passes.push({ id: uuid(), guest_name: r.guestName, date: r.date, meal: r.meal, price: r.price || 0, paid: !!r.paid, created_at: now }));
+  counts.mealPasses = V("mealPasses").length;
+  V("complaints").forEach((r) => db.complaints.push({ id: uuid(), tenant_id: r.tenantId ? m.tenants[r.tenantId] : null, prop_id: r.propId ? m.properties[r.propId] : null, title: r.title || "", details: r.details || "", priority: r.priority || "low", status: r.status || "open", opened_on: r.openedOn || today(0), resolved_on: r.resolvedOn || null, notes: Array.isArray(r.notes) ? r.notes : [], created_at: now }));
+  counts.complaints = V("complaints").length;
+  V("staff").forEach((r) => { const id = uuid(); m.staff[r.id] = id; db.staff.push({ id, name: r.name || "", role: r.role || "", phone: r.phone || "", salary: r.salary || 0, active: r.active !== false, notes: "", created_at: now }); });
+  counts.staff = V("staff").length;
+  V("attendance").forEach((r) => db.attendance.push({ id: uuid(), staff_id: m.staff[r.staffId], date: r.date, status: r.status || "present", notes: "", created_at: now }));
+  counts.attendance = V("attendance").length;
+  V("payrolls").forEach((r) => db.payrolls.push({ id: uuid(), staff_id: m.staff[r.staffId], month: r.month, amount: r.amount || 0, paid_on: r.paidOn || today(0), method: r.method || "", created_at: now }));
+  counts.payrolls = V("payrolls").length;
+  V("expenses").forEach((r) => db.expenses.push({ id: uuid(), date: r.date || today(0), category: r.category || "", note: r.note || "", amount: r.amount || 0, created_at: now }));
+  counts.expenses = V("expenses").length;
+
+  // D7: V1 audit history verbatim (legacy actor/entity ids are not V2 uuids),
+  // then one summary event per populated collection.
+  V("audit").slice().sort((a, b2) => (a.seq || 0) - (b2.seq || 0)).forEach((r) => {
+    db.audit.push({ seq: ++auditSeq, ts: r.ts || now, actor: null, entity: r.entity || "", entity_id: null, action: r.action || "note", summary: r.summary || "", data: r.data || null });
+  });
+  counts.auditHistory = V("audit").length;
+  Object.keys(counts).forEach((c) => { if (c !== "auditHistory" && counts[c] > 0) audit(c, null, "note", user.id, "Imported " + counts[c] + " records from V1 backup"); });
+
+  v1ImportedHashes.add(hash);
+  return counts;
+}
+
 /* ---------- meter-photo storage (dev stand-in for the private bucket) ---------- */
 /* SVG "LCD photos" so the review surface has real evidence to render. */
 const photoStore = new Map(); // path → svg bytes
@@ -374,6 +466,7 @@ function handleRest(req, res, url, body) {
       if (fn === "approve_waiver") return send(res, 200, rpcApproveWaiver(u, body));
       if (fn === "review_reading") return send(res, 200, rpcReviewReading(u, body));
       if (fn === "post_reading_charges") return send(res, 200, rpcPostReadingCharges(u, body));
+      if (fn === "import_v1_backup") return send(res, 200, rpcImportV1(u, body));
     } catch (err) { return send(res, err.code || 500, { message: err.message }); }
     return send(res, 404, { message: "rpc not stubbed: " + fn });
   }
@@ -428,6 +521,15 @@ function serveStatic(res, rel) {
 }
 
 seed();
+if (process.env.PGM_EMPTY) {
+  /* Demo mode: a signed-in account with nothing in it, for the zero-data
+     onboarding checklist demo. Auth users and the settings row stay. */
+  ["properties", "rooms", "beds", "tenants", "bookings", "agreements", "rent", "receipts",
+    "readings", "charges", "meals_menu", "meal_bookings", "meal_passes", "complaints",
+    "staff", "attendance", "payrolls", "expenses", "audit"].forEach((t) => { db[t] = []; });
+  receiptSeq = 0; auditSeq = 0;
+  photoStore.clear(); signedPaths.clear();
+}
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
