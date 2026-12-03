@@ -299,6 +299,7 @@ function startSync(onRefresh, intervalMs) {
       notifyConnection(false);
     }
   }, intervalMs || 5000);
+  if (_syncTimer.unref) _syncTimer.unref(); // Node tests: never hold the process open
 }
 function stopSync() {
   if (_syncTimer) { clearInterval(_syncTimer); _syncTimer = null; }

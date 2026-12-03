@@ -154,6 +154,11 @@ function tryOfflineRestore() {
   if (typeof setSignedIn === "function") setSignedIn(true);
   showOfflineBanner(snap.savedAt);
   render();
+  /* The poll is the recovery probe: it keeps failing quietly while the
+     network is down, and its first success fires onConnectionChange(true) —
+     which leaves offline mode and replays the queue. Without it, an offline
+     restore entered from a dead server would never come back. */
+  startLiveSync();
   return true;
 }
 
