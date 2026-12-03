@@ -176,6 +176,9 @@ async function fetchProfile() {
   return _profile;
 }
 function cachedProfile() { return _profile; }
+/* Offline restore (OD-2 PR 2): re-arm the last saved profile when the app
+   boots from a snapshot and cannot fetch the profile row from the server. */
+function restoreProfile(p) { _profile = p; }
 
 /* ---------- data ---------- */
 async function fetchCollection(collection) {
@@ -309,7 +312,7 @@ function markSynced(data) { _lastSnapshot = snapshotOf(data); }
 const api = {
   toCamel, toSnake, mapRows, mapRow, stripServerFields, COLLECTION_TABLE, LIST_COLLECTIONS,
   ConflictError, AuthError, pgmConfig, pgmConfigured,
-  getSession, signInPassword, signInOtp, verifyOtp, signOut, fetchProfile, cachedProfile,
+  getSession, signInPassword, signInOtp, verifyOtp, signOut, fetchProfile, cachedProfile, restoreProfile,
   fetchCollection, fetchAll, insertRow, updateRow, updateRowUnchecked, deleteRow, rpc, saveSettingsRow,
   photoUrl,
   startSync, stopSync, markSynced, onConnectionChange,

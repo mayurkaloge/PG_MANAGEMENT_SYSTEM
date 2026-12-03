@@ -1217,6 +1217,11 @@ Views.settings = (root) => {
   });
   window.addEventListener("hashchange", render);
 
+  /* Reconnect (OD-2 Deliverable B): flush the offline write queue and leave
+     offline mode when the network returns. The live-sync's connection
+     listener covers the poll's own recovery; this covers the browser's. */
+  window.addEventListener("online", () => onBackOnline());
+
   if (!pgmConfigured()) {
     renderLogin(view); // login screen carries the configuration notice
   } else {
@@ -1226,12 +1231,19 @@ Views.settings = (root) => {
       else renderLogin(view);
     } catch (err) {
       console.warn("Session restore failed:", err);
-      renderLogin(view);
+      // offline reload with a stored session can land here — snapshot first
+      if (!(api.classifyError(err) === "offline" && tryOfflineRestore())) renderLogin(view);
     }
   }
 
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-    navigator.serviceWorker.register("sw.js").catch((err) => console.warn("SW registration skipped:", err.message));
+    navigator.serviceWorker.register("sw.js").then((reg) => {
+      /* A new deployment activates silently (skipWaiting) — the controller
+         change must surface as a prompt, never swap the app under the user. */
+      pgmOffline.watchForServiceWorker(navigator.serviceWorker, {
+        onUpdate: () => toast("Update available — refresh to get the latest version.", { label: "Refresh", onClick: () => location.reload() }),
+      });
+    }).catch((err) => console.warn("SW registration skipped:", err.message));
   }
 })();
 

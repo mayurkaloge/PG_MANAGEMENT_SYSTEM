@@ -24,12 +24,14 @@
 </header>
 <main id="view"></main>
 <footer class="credits">PG Manager V2 · shared database, per-role access · export snapshots from Settings</footer>
+<div id="offlinebanner" role="status" hidden></div>
 <div id="connbanner" role="status" hidden>Connection trouble — retrying automatically…</div>
 <div id="toast" role="status"></div>
 <script src="vendor/supabase.umd.js"></script>
 <script src="config.js"></script>
 <script src="routes.js"></script>
 <script src="api.js"></script>
+<script src="offline.js"></script>
 <script src="dashboards.js"></script>
 <script src="auth.js"></script>
 <script src="store.js"></script>
