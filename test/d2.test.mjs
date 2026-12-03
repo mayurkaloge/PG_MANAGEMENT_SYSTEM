@@ -121,6 +121,36 @@ test("conflict-free update returns the fresh row", async () => {
   assert.equal(out.waiverStatus, "none");
 });
 
+test("insert: a camelCase record is posted as snake_case keys (backend rejects camelCase)", async () => {
+  // Real backend (PostgREST) answers PGRST204 when the payload carries a
+  // column the table does not have — which is what a camelCase key is.
+  const saved = { id: "r9", paid_amount: 7000, waiver_status: "none", updated_at: "t2" };
+  api.__resetClient();
+  let sent = null;
+  globalThis.supabase = { createClient: () => ({
+    from: () => {
+      const q = {
+        insert(payload) {
+          sent = payload;
+          q.camelKeys = Object.keys(payload).filter((k) => /[A-Z]/.test(k));
+          return q;
+        },
+        async select() {
+          if (q.camelKeys && q.camelKeys.length) {
+            return { data: null, error: { code: "PGRST204", message: `Could not find the '${q.camelKeys[0]}' column of 'rent' in the schema cache` } };
+          }
+          return { data: [saved], error: null };
+        },
+      };
+      return q;
+    },
+  }) };
+  const out = await api.insertRow("rent", { paidAmount: 7000, waiverStatus: "none" });
+  assert.deepEqual(sent, { paid_amount: 7000, waiver_status: "none" }, "payload must be snake_case");
+  assert.equal(out.paidAmount, 7000);
+  assert.equal(out.waiverStatus, "none");
+});
+
 /* ---------- stub-server integration (the D2 dev harness) ---------- */
 function startStub() {
   return new Promise((resolve) => {
