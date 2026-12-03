@@ -119,10 +119,83 @@ function saveError(err, retrySave) {
   refreshFromServer();
 }
 
+/* ---------- offline mode (OD-2 Deliverable B) ---------- */
+/* Offline render (D4): when the network is down but a snapshot of this role's
+   store exists, the app signs the user in against the snapshot instead of
+   dying at the login screen — data carries an as-of banner, never a silent
+   stale read. The queue (D3) holds writes made offline; onBackOnline replays
+   them through save(), which reuses conflict handling and error mapping. */
+let offlineMode = false;
+
+function showOfflineBanner(savedAt) {
+  const el = document.getElementById("offlinebanner");
+  if (!el) return;
+  const when = savedAt ? new Date(savedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : "";
+  el.textContent = "You're offline — showing data as of " + when + ". Changes you make will sync when you're back online.";
+  el.hidden = false;
+}
+function hideOfflineBanner() {
+  const el = document.getElementById("offlinebanner");
+  if (el) el.hidden = true;
+}
+
+function isOfflineMode() { return offlineMode; }
+
+/* Restore the last snapshot when a signed-in reload cannot reach the server.
+   Returns true when the app is now rendering from the snapshot. */
+function tryOfflineRestore() {
+  if (typeof pgmOffline === "undefined") return false;
+  const snap = pgmOffline.loadSnapshot();
+  if (!snap) return false;
+  db = Object.assign(blankDB(), snap.db);
+  if (!db.settings) db.settings = blankDB().settings;
+  api.restoreProfile(snap.profile);
+  offlineMode = true;
+  if (typeof setSignedIn === "function") setSignedIn(true);
+  showOfflineBanner(snap.savedAt);
+  render();
+  /* The poll is the recovery probe: it keeps failing quietly while the
+     network is down, and its first success fires onConnectionChange(true) —
+     which leaves offline mode and replays the queue. Without it, an offline
+     restore entered from a dead server would never come back. */
+  startLiveSync();
+  return true;
+}
+
+/* Persist the current store for the signed-in role after each successful
+   server load — the snapshot an offline reload later renders from. */
+function saveSnapshotFromDB() {
+  if (typeof pgmOffline === "undefined") return;
+  const p = api.cachedProfile();
+  if (p) pgmOffline.saveSnapshot(p.role, p, db);
+}
+
+/* Replay queued mutations through save() — the same commit path user actions
+   take, so replayed writes inherit conflict handling and error mapping. */
+function replayWriteQueue() {
+  if (typeof pgmOffline === "undefined" || !pgmOffline.queueSize()) return Promise.resolve({ replayed: 0, remaining: 0 });
+  return pgmOffline.replayQueue(replayOne)
+    .then((res) => {
+      if (res.replayed && res.remaining) toast(res.replayed + " of " + (res.replayed + res.remaining) + " queued changes synced — the rest will retry when online.");
+      else if (res.replayed) toast("Queued changes synced.");
+      return res;
+    });
+}
+
+/* Reconnect: leave offline mode, pull fresh data, and flush what was queued. */
+function onBackOnline() {
+  hideOfflineBanner();
+  offlineMode = false;
+  if (!api.cachedProfile()) return;
+  refreshFromServer().then(() => startLiveSync());
+  replayWriteQueue();
+}
+
 async function loadFromServer() {
   const data = await api.fetchAll();
   db = Object.assign(blankDB(), data);
   if (!db.settings) db.settings = blankDB().settings;
+  saveSnapshotFromDB();
 }
 
 async function refreshFromServer() {
@@ -131,6 +204,7 @@ async function refreshFromServer() {
     Object.assign(db, data);
     if (!db.settings) db.settings = blankDB().settings;
     api.markSynced(db);
+    saveSnapshotFromDB();
     // never re-render under an open form — unsaved work stays on screen
     if (!document.querySelector(".overlay")) render();
   } catch (err) {
@@ -144,11 +218,17 @@ function startLiveSync() {
      not console-only — the poll is this session's heartbeat. */
   api.onConnectionChange((ok) => {
     const el = document.getElementById("connbanner");
-    if (el) el.hidden = !!ok;
+    if (el) el.hidden = !!ok || offlineMode; // offline mode carries its own banner
+    if (ok) {
+      hideOfflineBanner();
+      offlineMode = false;
+      replayWriteQueue();
+    }
   });
   api.startSync((data, meta) => {
     Object.assign(db, data);
     if (!db.settings) db.settings = blankDB().settings;
+    saveSnapshotFromDB();
     if (!meta.first && !document.querySelector(".overlay")) render();
   }, 5000);
 }
@@ -213,7 +293,29 @@ function handleSaveError(err, retrySave) {
 }
 function save(collection, record, action, label) {
   return commitRecord(collection, record, action, label)
-    .catch((err) => handleSaveError(err, () => save(collection, record, action, label)));
+    .catch((err) => {
+      // Offline failure (D3): queue the op durably and say so — replaying on
+      // reconnect is the retry, so no toast Retry competes with the queue.
+      if (typeof pgmOffline !== "undefined" && api.classifyError(err) === "offline") {
+        pgmOffline.enqueueOp({ collection, record, action, label, queuedAt: nowISO() });
+        toast(api.describeSaveError(err, (currentProfile() || {}).role).message);
+        return;
+      }
+      handleSaveError(err, () => save(collection, record, action, label));
+    });
+}
+
+/* The queue's replay runner: the same commit path, errors reported through
+   the mapped surface, then rethrown so the queue can classify — offline
+   keeps the op queued, other failures drop it (already reported). */
+function replayOne(op) {
+  return commitRecord(op.collection, op.record, op.action, op.label)
+    .catch((err) => {
+      // Offline failures are reported by replayWriteQueue's summary toast —
+      // saveError's extra "lost contact" resync toast would only repeat it.
+      if (api.classifyError(err) !== "offline") handleSaveError(err);
+      throw err;
+    });
 }
 
 /* ---------- multi-record flows (OD-2 Deliverable A) ---------- */
@@ -477,5 +579,9 @@ function actorLabel(actorUuid) {
 
 /* Node test surface (the browser loads these as globals via index.html). */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { save, commitRecord, handleSaveError, saveError, runFlow, __setDB: (d) => { db = d; }, __db: () => db };
+  module.exports = {
+    save, commitRecord, handleSaveError, saveError, runFlow, replayOne,
+    isOfflineMode, tryOfflineRestore, replayWriteQueue, onBackOnline, saveSnapshotFromDB,
+    __setDB: (d) => { db = d; }, __db: () => db,
+  };
 }

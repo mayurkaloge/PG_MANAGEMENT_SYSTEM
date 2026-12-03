@@ -176,12 +176,14 @@ textarea { resize: vertical; }
 }
 
 /* ---------- connection banner (quiet, sync-poll heartbeat) ---------- */
-#connbanner {
+#connbanner,
+#offlinebanner {
   position: fixed; top: 0; left: 0; right: 0; z-index: 70;
   background: var(--accent-soft, #fff4e5); color: var(--ink);
   font-size: 13px; font-weight: 600; text-align: center;
   padding: 6px 12px; border-bottom: 1px solid var(--line);
 }
+#offlinebanner { background: #e8f0fe; }
 
 /* ---------- digest ---------- */
 .alert-line {

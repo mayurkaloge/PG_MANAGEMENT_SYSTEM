@@ -124,6 +124,11 @@ function bootAuthenticated() {
       startLiveSync();
     });
   }).catch((err) => {
+    /* Offline reload (OD-2 Deliverable B): sign-in can work and the workspace
+       load can still fail with no network. If a snapshot of this role's store
+       exists, render from it under the offline banner instead of locking the
+       user out at the login screen. */
+    if (api.classifyError && api.classifyError(err) === "offline" && tryOfflineRestore()) return;
     console.error("post-signin bootstrap failed:", err);
     renderLogin(view, "Sign-in worked, but loading your workspace failed: " + (err.message || "unknown error"));
   });
