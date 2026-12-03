@@ -293,13 +293,14 @@ test("the cache name is version-stamped, not the rotted hand-written one", () =>
 
 /* ---------- worker fetch handler: cross-origin exclusion ---------- */
 
-function workerSandbox() {
+function workerSandbox(opts) {
+  opts = opts || {};
   const listeners = {};
   const puts = [];
   const matchable = new Map();
   const cachesStub = {
-    open: async () => ({ put: async (req, res) => { puts.push(req.url); matchable.set(req.url, res); } }),
-    match: async (req) => matchable.get(req.url),
+    open: async () => ({ put: async (req, res) => { puts.push(req.url || req); matchable.set(req.url || req, res); } }),
+    match: async (req) => matchable.get(typeof req === "string" ? req : req.url),
     keys: async () => [],
     delete: async () => true,
   };
@@ -312,12 +313,12 @@ function workerSandbox() {
     caches: cachesStub,
     URL,
     console,
-    fetch: async () => ({ ok: true, clone() { return this; } }),
+    fetch: opts.fetch || (async () => ({ ok: true, clone() { return this; } })),
     Response: { error: () => "ResponseError" },
   };
   vm.runInNewContext(swSource(), sandbox, { filename: "sw.js" });
   return {
-    listeners, puts,
+    listeners, puts, matchable,
     fetchEvent(request) {
       const ev = { request, responses: [], respondWith(p) { this.responses.push(p); } };
       listeners.fetch(ev);
@@ -352,6 +353,15 @@ test("same-origin Supabase service paths are never intercepted — a self-hosted
     const ev = w.fetchEvent({ method: "GET", url });
     assert.equal(ev.responses.length, 0, url + " must reach the network default");
   }
+});
+
+test("an offline navigation to / falls back to the precached index, not a blank page", async () => {
+  const w = workerSandbox({ fetch: async () => { throw new TypeError("Failed to fetch"); } });
+  w.matchable.set("https://app.example/index.html", "precached-index");
+  const ev = w.fetchEvent({ method: "GET", url: "https://app.example/", mode: "navigate" });
+  assert.equal(ev.responses.length, 1, "the navigation is handled by the worker");
+  const reply = await ev.responses[0];
+  assert.notEqual(reply, "ResponseError", "the precached index answers the navigation");
 });
 
 /* ---------- update prompt wiring ---------- */
