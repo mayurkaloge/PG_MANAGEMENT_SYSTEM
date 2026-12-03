@@ -9,12 +9,21 @@ function h(html) {
   t.innerHTML = html.trim();
   return t.content.firstElementChild;
 }
-function toast(msg) {
+function toast(msg, action) {
   let el = document.getElementById("toast");
   el.textContent = msg;
+  const oldBtn = el.querySelector("button");
+  if (oldBtn) oldBtn.remove();
+  if (action) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = action.label || "Retry";
+    btn.addEventListener("click", () => { el.classList.remove("show"); action.onClick(); });
+    el.appendChild(btn);
+  }
   el.classList.add("show");
   clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.remove("show"), 2600);
+  el._t = setTimeout(() => el.classList.remove("show"), 6000);
 }
 
 /* ---------- modal ---------- */
@@ -267,7 +276,11 @@ Views.properties = (root) => {
     "</div></div>"));
 
   if (!db.properties.length) {
-    wrap.appendChild(h('<div class="card"><div class="empty">No properties yet. Add one, or load demo data from Settings.</div></div>'));
+    // OD-2 Deliverable C: the stale demo-data-loader copy is gone; the empty
+    // state opens the same add-property modal the header button uses.
+    wrap.appendChild(h('<div class="card"><div class="empty">No properties yet. Start with your first one — rooms, beds and tenants hang off it.<br>' +
+      '<button class="btn primary" id="emptyAddProp" style="margin-top:8px">+ Add your first property</button></div></div>'));
+    wrap.querySelector("#emptyAddProp").addEventListener("click", () => wrap.querySelector("#addProp").click());
   }
   db.properties.forEach((p) => {
     const card = h('<div class="card"><h2>' + esc(p.name) + "</h2>" +
@@ -363,7 +376,11 @@ Views.bookings = (root) => {
 
   const order = { new: 0, contacted: 1, confirmed: 2 };
   const list = db.bookings.slice().sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
-  if (!list.length) wrap.appendChild(h('<div class="card"><div class="empty">No enquiries yet.</div></div>'));
+  if (!list.length) {
+    wrap.appendChild(h('<div class="card"><div class="empty">No enquiries yet. Log the next call or walk-in so nothing is lost.<br>' +
+      '<button class="btn primary" id="emptyAddB" style="margin-top:8px">+ New enquiry / booking</button></div></div>'));
+    wrap.querySelector("#emptyAddB").addEventListener("click", () => wrap.querySelector("#addB").click());
+  }
 
   list.forEach((b) => {
     const card = h('<div class="card"><div class="item"><div class="grow">' +
@@ -422,11 +439,14 @@ function moveInFromBooking(b) {
       id: uid("ten"), name: b.name, phone: b.phone, bedId: v.bedId, joinedOn: v.joinedOn,
       status: "active", aadhaarStatus: "pending", policeStatus: "pending", aadhaarRef: "", policeRef: "", notes: "Moved in from booking",
     };
-    save("tenants", t, "create", "Tenant moved in: " + b.name);
     const bed = byId("beds", v.bedId);
-    save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + b.name);
-    save("bookings", Object.assign({}, b, { status: "moved-in" }), "update", "Booking converted to move-in: " + b.name);
-    closeModal(); toast(b.name + " moved in. Remember Aadhaar/police verification."); render();
+    runFlow("Move in " + b.name, [
+      { label: "Tenant created", run: () => save("tenants", t, "create", "Tenant moved in: " + b.name) },
+      { label: "Bed " + bed.label + " occupied", run: () => save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + b.name) },
+      { label: "Booking marked moved-in", run: () => save("bookings", Object.assign({}, b, { status: "moved-in" }), "update", "Booking converted to move-in: " + b.name) },
+    ], () => {
+      closeModal(); toast(b.name + " moved in. Remember Aadhaar/police verification."); render();
+    });
   }, "Move in");
 }
 
@@ -438,7 +458,11 @@ Views.tenants = (root) => {
     '<button class="btn primary" id="addT">+ Move in a tenant</button></div>'));
 
   const all = db.tenants.slice().sort((a, b) => (a.status === b.status ? 0 : a.status === "active" ? -1 : 1));
-  if (!all.length) wrap.appendChild(h('<div class="card"><div class="empty">No tenants yet.</div></div>'));
+  if (!all.length) {
+    wrap.appendChild(h('<div class="card"><div class="empty">No tenants yet. Move someone in once a bed is ready.<br>' +
+      '<button class="btn primary" id="emptyAddT" style="margin-top:8px">+ Move in a tenant</button></div></div>'));
+    wrap.querySelector("#emptyAddT").addEventListener("click", () => wrap.querySelector("#addT").click());
+  }
   all.forEach((t) => {
     const bed = t.bedId ? byId("beds", t.bedId) : null;
     const room = bed ? byId("rooms", bed.roomId) : null;
@@ -472,10 +496,11 @@ Views.tenants = (root) => {
       { key: "notes", label: "Notes", type: "textarea" },
     ], {}, (v) => {
       const t = Object.assign({ id: uid("ten"), status: "active", aadhaarStatus: "pending", policeStatus: "pending", aadhaarRef: "", policeRef: "" }, v);
-      save("tenants", t, "create", "Tenant moved in: " + v.name);
       const bed = byId("beds", v.bedId);
-      save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + v.name);
-      closeModal(); render();
+      runFlow("Move in " + v.name, [
+        { label: "Tenant created", run: () => save("tenants", t, "create", "Tenant moved in: " + v.name) },
+        { label: "Bed " + bed.label + " occupied", run: () => save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + v.name) },
+      ], () => { closeModal(); render(); });
     });
   });
   root.appendChild(wrap);
@@ -553,10 +578,12 @@ function checkOut(t, done) {
     { key: "leftOn", label: "Check-out date", type: "date", value: todayISO(), required: true },
     { key: "dues", label: "Pending dues cleared?", type: "select", options: [{ value: "yes", label: "Yes, no dues" }, { value: "adjust", label: "Adjust from deposit" }] },
   ], {}, (v) => {
-    save("tenants", Object.assign({}, t, { status: "checked_out", checkedOutOn: v.leftOn }), "update", "Tenant checked out: " + t.name + " (" + fmtDate(v.leftOn) + ")");
+    const steps = [
+      { label: "Tenant checked out", run: () => save("tenants", Object.assign({}, t, { status: "checked_out", checkedOutOn: v.leftOn }), "update", "Tenant checked out: " + t.name + " (" + fmtDate(v.leftOn) + ")") },
+    ];
     const bed = t.bedId ? byId("beds", t.bedId) : null;
-    if (bed) save("beds", Object.assign({}, bed, { status: "vacant" }), "update", "Bed " + bed.label + " vacant after check-out of " + t.name);
-    closeModal(); done();
+    if (bed) steps.push({ label: "Bed " + bed.label + " vacant", run: () => save("beds", Object.assign({}, bed, { status: "vacant" }), "update", "Bed " + bed.label + " vacant after check-out of " + t.name) });
+    runFlow("Check out " + t.name, steps, () => { closeModal(); done(); });
   }, "Check out");
 }
 
@@ -588,7 +615,14 @@ Views.rent = (root) => {
     const mk = sel.value;
     const rows = db.rent.filter((r) => r.month === mk);
     body.innerHTML = "";
-    if (!rows.length) { body.appendChild(h('<div class="empty">No rent records for this month.</div>')); return; }
+    if (!rows.length) {
+      // Rent rows are generated from tenants, not entered here — the CTA
+      // points at the surface that creates them.
+      body.appendChild(h('<div class="empty">No rent records for this month. Rent rows appear once a tenant is moved in.<br>' +
+        '<button class="btn small" id="rentGoTenants" style="margin-top:8px">Go to tenants</button></div>'));
+      body.querySelector("#rentGoTenants").addEventListener("click", () => goRoute("tenants"));
+      return;
+    }
     const tbl = h('<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
       "<th>Tenant</th><th>Due</th><th>Waiver</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table></div>");
     const tb = tbl.querySelector("tbody");
@@ -708,7 +742,11 @@ Views.electricity = (root) => {
     '<button class="btn primary" id="addR">+ Manual reading</button></div>'));
 
   const list = db.readings.slice().sort((a, b) => (a.month < b.month ? 1 : -1));
-  if (!list.length) wrap.appendChild(h('<div class="card"><div class="empty">No readings yet.</div></div>'));
+  if (!list.length) {
+    wrap.appendChild(h('<div class="card"><div class="empty">No readings yet. Photos from WhatsApp land here automatically, or add one by hand.<br>' +
+      '<button class="btn primary" id="emptyAddR" style="margin-top:8px">+ Add a manual reading</button></div></div>'));
+    wrap.querySelector("#emptyAddR").addEventListener("click", () => wrap.querySelector("#addR").click());
+  }
 
   list.forEach((rd) => {
     const room = byId("rooms", rd.roomId);
@@ -825,7 +863,18 @@ Views.meals = (root) => {
     });
     mb.appendChild(line);
   });
-  if (!db.mealsMenu.length) mb.appendChild(h('<div class="empty">No menu set. Edit a day to start.</div>'));
+  if (!db.mealsMenu.length) {
+    mb.appendChild(h('<div class="empty">No menu set. Start with today\u2019s menu — tenants see it in the app.<br>' +
+      '<button class="btn small" id="emptyAddMenu" style="margin-top:8px">+ Set today\u2019s menu</button></div>'));
+    mb.querySelector("#emptyAddMenu").addEventListener("click", () => {
+      openForm("Menu — " + todayName, [
+        { key: "breakfast", label: "Breakfast" }, { key: "lunch", label: "Lunch" }, { key: "dinner", label: "Dinner" },
+      ], { day: todayName }, (v) => {
+        save("mealsMenu", Object.assign({ id: uid("menu"), day: todayName }, v), "create", "Menu added: " + todayName);
+        closeModal(); render();
+      });
+    });
+  }
   wrap.appendChild(menuCard);
 
   // today's meal booking
@@ -869,7 +918,11 @@ Views.meals = (root) => {
     if (pk) pk.addEventListener("click", () => { save("mealPasses", Object.assign({}, p, { paid: true }), "payment", "Guest pass paid: " + p.guestName + " · " + fmtINR(p.price)); render(); });
     pb.appendChild(line);
   });
-  if (!db.mealPasses.length) pb.appendChild(h('<div class="empty">No guest passes sold yet.</div>'));
+  if (!db.mealPasses.length) {
+    pb.appendChild(h('<div class="empty">No guest passes sold yet.<br>' +
+      '<button class="btn primary" id="emptyAddPass" style="margin-top:8px">+ Sell a pass</button></div>'));
+    pb.querySelector("#emptyAddPass").addEventListener("click", () => passCard.querySelector("#addPass").click());
+  }
   passCard.querySelector("#addPass").addEventListener("click", () => {
     openForm("Sell guest meal pass", [
       { key: "guestName", label: "Guest of / name", required: true },
@@ -897,7 +950,11 @@ Views.complaints = (root) => {
     '<button class="btn primary" id="addC">+ Log complaint</button></div>'));
 
   const list = db.complaints.slice().sort((a, b) => (a.status === b.status ? (a.openedOn < b.openedOn ? 1 : -1) : a.status === "resolved" ? 1 : -1));
-  if (!list.length) wrap.appendChild(h('<div class="card"><div class="empty">No complaints. 🎉</div></div>'));
+  if (!list.length) {
+    wrap.appendChild(h('<div class="card"><div class="empty">No complaints. 🎉 If something breaks, log it here so it lands in the daily digest.<br>' +
+      '<button class="btn primary" id="emptyAddC" style="margin-top:8px">+ Log complaint</button></div></div>'));
+    wrap.querySelector("#emptyAddC").addEventListener("click", () => wrap.querySelector("#addC").click());
+  }
   list.forEach((c) => {
     const card = h('<div class="card"><div class="item"><div class="grow">' +
       '<div class="t">' + esc(c.title) + " " + pill(c.status === "in_progress" ? "in progress" : c.status, c.status === "resolved" ? "good" : c.status === "open" ? "bad" : "warn") + " " + pill(c.priority + " priority", c.priority === "high" ? "bad" : "mute") + "</div>" +
@@ -949,7 +1006,11 @@ Views.staff = (root) => {
     '<button class="btn" id="markAtt">Mark today\'s attendance</button>' +
     '<button class="btn" id="paySalary">Pay salary</button></div></div>'));
 
-  if (!db.staff.length) wrap.appendChild(h('<div class="card"><div class="empty">No staff added yet.</div></div>'));
+  if (!db.staff.length) {
+    wrap.appendChild(h('<div class="card"><div class="empty">No staff added yet. Add the people whose attendance and salary you track.<br>' +
+      '<button class="btn primary" id="emptyAddS" style="margin-top:8px">+ Add staff</button></div></div>'));
+    wrap.querySelector("#emptyAddS").addEventListener("click", () => wrap.querySelector("#addS").click());
+  }
   db.staff.filter((s) => s.active).forEach((s) => {
     const todayAtt = db.attendance.find((a) => a.staffId === s.id && a.date === todayISO());
     const paidThis = db.payrolls.find((p) => p.staffId === s.id && p.month === thisMonth());
@@ -989,15 +1050,21 @@ Views.staff = (root) => {
       initial[f.key] = a ? a.status : "skip";
     });
     openForm("Attendance · " + fmtDate(todayISO()), fields, initial, (vals) => {
+      const steps = [];
       fields.forEach((f) => {
         const v = vals[f.key];
         if (v === "skip") return;
         const existing = db.attendance.find((x) => x.staffId === f.key && x.date === todayISO());
         const rec = { id: existing ? existing.id : uid("att"), staffId: f.key, date: todayISO(), status: v };
-        if (existing) save("attendance", rec, "update", "Attendance updated: " + displayName("staff", f.key) + " · " + v);
-        else save("attendance", rec, "create", "Attendance: " + displayName("staff", f.key) + " · " + v);
+        const label = displayName("staff", f.key) + " · " + v;
+        steps.push({
+          label,
+          run: () => existing
+            ? save("attendance", rec, "update", "Attendance updated: " + label)
+            : save("attendance", rec, "create", "Attendance: " + label),
+        });
       });
-      closeModal(); render();
+      runFlow("Attendance · " + fmtDate(todayISO()), steps, () => { closeModal(); render(); });
     });
   });
 
@@ -1039,7 +1106,11 @@ Views.money = (root) => {
   const expCard = h('<div class="card"><h2>Expenses · ' + fmtMonth(mk) + '</h2><button class="btn primary" id="addE">+ Add expense</button><div id="expBody" style="margin-top:8px"></div></div>');
   const eb = expCard.querySelector("#expBody");
   const rows = db.expenses.filter((e) => e.date.slice(0, 7) === mk).sort((a, b) => (a.date < b.date ? 1 : -1));
-  if (!rows.length) eb.appendChild(h('<div class="empty" style="margin-top:8px">No expenses recorded this month.</div>'));
+  if (!rows.length) {
+    eb.appendChild(h('<div class="empty" style="margin-top:8px">No expenses recorded this month.<br>' +
+      '<button class="btn small" id="emptyAddE" style="margin-top:8px">+ Add expense</button></div>'));
+    eb.querySelector("#emptyAddE").addEventListener("click", () => expCard.querySelector("#addE").click());
+  }
   rows.forEach((e) => {
     const line = h('<div class="item"><div class="grow"><div class="t">' + esc(e.category) + " · " + fmtINR(e.amount) + "</div>" +
       '<div class="d">' + fmtDate(e.date) + (e.note ? " · " + esc(e.note) : "") + "</div></div>" +
@@ -1103,6 +1174,18 @@ Views.settings = (root) => {
     '<button class="btn" id="expBtn">⬇ Export snapshot (JSON)</button>' +
     "</div></div>"));
 
+  // OD-2 Deliverable D: import from a Foundation-MVP (V1) backup. Client-side
+  // validation produces the per-record report; the one-RPC server import
+  // (migration 00009) applies everything in a single transaction.
+  wrap.appendChild(h('<div class="card"><h2>Import from V1 backup</h2>' +
+    '<p class="sub">Bringing data across from the Foundation MVP? Pick its JSON backup. Every record is checked first — the import happens all-or-nothing, and a file with any invalid record writes nothing.</p>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+    '<input type="file" id="v1ImportFile" accept=".json,application/json" style="max-width:280px">' +
+    '<button class="btn primary" id="v1ImportGo" disabled>Import records</button>' +
+    '</div><div id="v1ImportReport" style="margin-top:8px"></div></div>'));
+  wireV1ImportSection(wrap);
+
+
   wrap.appendChild(h('<div class="card"><p class="mutetext">' + db.audit.length +
     " audit entries · every change is recorded on the server with the actor\u2019s account id.</p></div>"));
 
@@ -1134,6 +1217,11 @@ Views.settings = (root) => {
   });
   window.addEventListener("hashchange", render);
 
+  /* Reconnect (OD-2 Deliverable B): flush the offline write queue and leave
+     offline mode when the network returns. The live-sync's connection
+     listener covers the poll's own recovery; this covers the browser's. */
+  window.addEventListener("online", () => onBackOnline());
+
   if (!pgmConfigured()) {
     renderLogin(view); // login screen carries the configuration notice
   } else {
@@ -1143,11 +1231,19 @@ Views.settings = (root) => {
       else renderLogin(view);
     } catch (err) {
       console.warn("Session restore failed:", err);
-      renderLogin(view);
+      // offline reload with a stored session can land here — snapshot first
+      if (!(api.classifyError(err) === "offline" && tryOfflineRestore())) renderLogin(view);
     }
   }
 
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-    navigator.serviceWorker.register("sw.js").catch((err) => console.warn("SW registration skipped:", err.message));
+    navigator.serviceWorker.register("sw.js").then((reg) => {
+      /* A new deployment activates silently (skipWaiting) — the controller
+         change must surface as a prompt, never swap the app under the user. */
+      pgmOffline.watchForServiceWorker(navigator.serviceWorker, {
+        onUpdate: () => toast("Update available — refresh to get the latest version.", { label: "Refresh", onClick: () => location.reload() }),
+      });
+    }).catch((err) => console.warn("SW registration skipped:", err.message));
   }
 })();
+

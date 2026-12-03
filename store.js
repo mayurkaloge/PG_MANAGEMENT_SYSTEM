@@ -104,18 +104,98 @@ function myTenantId() {
   return p && p.role === "tenant" ? p.tenantId : null;
 }
 
-/* Standard failure surface for a save the server refused: visible toast,
-   console detail, and a resync so the cache cannot drift from the server. */
-function saveError(err) {
+/* Standard failure surface for a save the server refused: the classifier maps
+   the error once, here, to readable copy — never a raw Postgres/PostgREST
+   message — plus a resync so the cache cannot drift from the server. */
+function saveError(err, retrySave) {
   console.error("Save failed:", err);
-  toast(err && err.message ? err.message : "Could not save — please try again.");
+  if (err && err.name === "ConflictError") { conflictPrompt(); return; }
+  const d = api.describeSaveError(err, (currentProfile() || {}).role);
+  if (d.retry && typeof retrySave === "function") {
+    toast(d.message, { label: "Retry", onClick: retrySave });
+  } else {
+    toast(d.message); // offline's automatic retry belongs to the write queue (OD-2 PR 2)
+  }
   refreshFromServer();
+}
+
+/* ---------- offline mode (OD-2 Deliverable B) ---------- */
+/* Offline render (D4): when the network is down but a snapshot of this role's
+   store exists, the app signs the user in against the snapshot instead of
+   dying at the login screen — data carries an as-of banner, never a silent
+   stale read. The queue (D3) holds writes made offline; onBackOnline replays
+   them through save(), which reuses conflict handling and error mapping. */
+let offlineMode = false;
+
+function showOfflineBanner(savedAt) {
+  const el = document.getElementById("offlinebanner");
+  if (!el) return;
+  const when = savedAt ? new Date(savedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : "";
+  el.textContent = "You're offline — showing data as of " + when + ". Changes you make will sync when you're back online.";
+  el.hidden = false;
+}
+function hideOfflineBanner() {
+  const el = document.getElementById("offlinebanner");
+  if (el) el.hidden = true;
+}
+
+function isOfflineMode() { return offlineMode; }
+
+/* Restore the last snapshot when a signed-in reload cannot reach the server.
+   Returns true when the app is now rendering from the snapshot. */
+function tryOfflineRestore() {
+  if (typeof pgmOffline === "undefined") return false;
+  const snap = pgmOffline.loadSnapshot();
+  if (!snap) return false;
+  db = Object.assign(blankDB(), snap.db);
+  if (!db.settings) db.settings = blankDB().settings;
+  api.restoreProfile(snap.profile);
+  offlineMode = true;
+  if (typeof setSignedIn === "function") setSignedIn(true);
+  showOfflineBanner(snap.savedAt);
+  render();
+  /* The poll is the recovery probe: it keeps failing quietly while the
+     network is down, and its first success fires onConnectionChange(true) —
+     which leaves offline mode and replays the queue. Without it, an offline
+     restore entered from a dead server would never come back. */
+  startLiveSync();
+  return true;
+}
+
+/* Persist the current store for the signed-in role after each successful
+   server load — the snapshot an offline reload later renders from. */
+function saveSnapshotFromDB() {
+  if (typeof pgmOffline === "undefined") return;
+  const p = api.cachedProfile();
+  if (p) pgmOffline.saveSnapshot(p.role, p, db);
+}
+
+/* Replay queued mutations through save() — the same commit path user actions
+   take, so replayed writes inherit conflict handling and error mapping. */
+function replayWriteQueue() {
+  if (typeof pgmOffline === "undefined" || !pgmOffline.queueSize()) return Promise.resolve({ replayed: 0, remaining: 0 });
+  return pgmOffline.replayQueue(replayOne)
+    .then((res) => {
+      if (res.replayed && res.remaining) toast(res.replayed + " of " + (res.replayed + res.remaining) + " queued changes synced — the rest will retry when online.");
+      else if (res.replayed) toast("Queued changes synced.");
+      return res;
+    });
+}
+
+/* Reconnect: leave offline mode, pull fresh data, and flush what was queued. */
+function onBackOnline() {
+  hideOfflineBanner();
+  offlineMode = false;
+  if (!api.cachedProfile()) return;
+  refreshFromServer().then(() => startLiveSync());
+  replayWriteQueue();
 }
 
 async function loadFromServer() {
   const data = await api.fetchAll();
   db = Object.assign(blankDB(), data);
   if (!db.settings) db.settings = blankDB().settings;
+  saveSnapshotFromDB();
 }
 
 async function refreshFromServer() {
@@ -124,6 +204,7 @@ async function refreshFromServer() {
     Object.assign(db, data);
     if (!db.settings) db.settings = blankDB().settings;
     api.markSynced(db);
+    saveSnapshotFromDB();
     // never re-render under an open form — unsaved work stays on screen
     if (!document.querySelector(".overlay")) render();
   } catch (err) {
@@ -133,9 +214,21 @@ async function refreshFromServer() {
 }
 
 function startLiveSync() {
+  /* Sync-poll failures surface as a quiet banner (index.html #connbanner),
+     not console-only — the poll is this session's heartbeat. */
+  api.onConnectionChange((ok) => {
+    const el = document.getElementById("connbanner");
+    if (el) el.hidden = !!ok || offlineMode; // offline mode carries its own banner
+    if (ok) {
+      hideOfflineBanner();
+      offlineMode = false;
+      replayWriteQueue();
+    }
+  });
   api.startSync((data, meta) => {
     Object.assign(db, data);
     if (!db.settings) db.settings = blankDB().settings;
+    saveSnapshotFromDB();
     if (!meta.first && !document.querySelector(".overlay")) render();
   }, 5000);
 }
@@ -158,6 +251,10 @@ function commitRecord(collection, record, action, label) {
       const i = coll.findIndex((r) => r.id === temp.id);
       if (i >= 0) coll[i] = saved;
       return saved;
+    }).catch((err) => {
+      const i = coll.findIndex((r) => r.id === temp.id);
+      if (i >= 0) coll.splice(i, 1); // undo the optimistic insert
+      throw err;
     });
   }
   if (action === "delete") {
@@ -189,13 +286,79 @@ function commitRecord(collection, record, action, label) {
 function logAction() { /* server-owned audit trail */ }
 
 /* Fire-and-forget save surface for views: optimistic UI first, and a server
-   failure surfaces as a toast + resync — never a silent loss. */
-function handleSaveError(err) {
-  if (err && err.name === "ConflictError") conflictPrompt();
-  else saveError(err);
+   failure surfaces through the mapped error surface — never a silent loss.
+   A retriable failure (unexpected) offers a Retry that re-runs this exact save. */
+function handleSaveError(err, retrySave) {
+  saveError(err, retrySave);
 }
 function save(collection, record, action, label) {
-  return commitRecord(collection, record, action, label).catch(handleSaveError);
+  return commitRecord(collection, record, action, label)
+    .catch((err) => {
+      // Offline failure (D3): queue the op durably and say so — replaying on
+      // reconnect is the retry, so no toast Retry competes with the queue.
+      if (typeof pgmOffline !== "undefined" && api.classifyError(err) === "offline") {
+        pgmOffline.enqueueOp({ collection, record, action, label, queuedAt: nowISO() });
+        toast(api.describeSaveError(err, (currentProfile() || {}).role).message);
+        return;
+      }
+      handleSaveError(err, () => save(collection, record, action, label));
+    });
+}
+
+/* The queue's replay runner: the same commit path, errors reported through
+   the mapped surface, then rethrown so the queue can classify — offline
+   keeps the op queued, other failures drop it (already reported). */
+function replayOne(op) {
+  return commitRecord(op.collection, op.record, op.action, op.label)
+    .catch((err) => {
+      // Offline failures are reported by replayWriteQueue's summary toast —
+      // saveError's extra "lost contact" resync toast would only repeat it.
+      if (api.classifyError(err) !== "offline") handleSaveError(err);
+      throw err;
+    });
+}
+
+/* ---------- multi-record flows (OD-2 Deliverable A) ---------- */
+/* A flow is an ordered list of server writes that only make sense together
+   (move-in = tenant + bed + booking). If a step fails, earlier steps have
+   already landed — report exactly what completed, name the mapped reason, and
+   offer a resume that re-runs from the failed step. Never a silent partial
+   state; the modal's Resume owns recovery, so no toast-level Retry competes
+   with it. */
+function runFlow(name, steps, onDone) {
+  const completed = [];
+  function runFrom(i) {
+    if (i >= steps.length) { if (onDone) onDone(); return Promise.resolve(); }
+    return Promise.resolve()
+      .then(steps[i].run)
+      .then(() => { completed.push(steps[i].label); return runFrom(i + 1); })
+      .catch((err) => {
+        handleSaveError(err);
+        partialStateModal(name, completed, steps.slice(i), api.describeSaveError(err, (currentProfile() || {}).role).message, () => runFrom(i));
+      });
+  }
+  return runFrom(0);
+}
+
+/* The partial-state report: what landed, what did not, why, and a Resume. */
+function partialStateModal(name, completed, remaining, reason, resume) {
+  const body = h('<div class="flowreport"></div>');
+  body.appendChild(h("<p><b>What happened:</b> " + esc(reason) + "</p>"));
+  if (completed.length) {
+    body.appendChild(h("<p><b>Completed:</b> " + completed.map(esc).join(" · ") + "</p>"));
+  } else {
+    body.appendChild(h("<p><b>Completed:</b> nothing yet.</p>"));
+  }
+  body.appendChild(h("<p><b>Not applied:</b> " + remaining.map((s) => esc(s.label)).join(" · ") + "</p>"));
+  const actions = h('<div class="modalactions"></div>');
+  const resumeBtn = h('<button type="button" class="btn primary" id="flowResume">Resume</button>');
+  resumeBtn.addEventListener("click", () => { closeModal(); resume(); });
+  actions.appendChild(resumeBtn);
+  const closeBtn = h('<button type="button" class="btn" id="flowClose">Close</button>');
+  closeBtn.addEventListener("click", closeModal);
+  actions.appendChild(closeBtn);
+  body.appendChild(actions);
+  infoModal(name + " — partially completed", body);
 }
 
 /* Settings singleton: update the row, inserting it on a fresh project. */
@@ -412,4 +575,13 @@ function actorLabel(actorUuid) {
   const p = currentProfile();
   if (p && p.userId === actorUuid) return p.role + " (you)";
   return actorUuid.slice(0, 8) + "…";
+}
+
+/* Node test surface (the browser loads these as globals via index.html). */
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    save, commitRecord, handleSaveError, saveError, runFlow, replayOne,
+    isOfflineMode, tryOfflineRestore, replayWriteQueue, onBackOnline, saveSnapshotFromDB,
+    __setDB: (d) => { db = d; }, __db: () => db,
+  };
 }

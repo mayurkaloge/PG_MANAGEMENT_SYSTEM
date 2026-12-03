@@ -168,6 +168,22 @@ textarea { resize: vertical; }
   max-width: 90vw; text-align: center;
 }
 #toast.show { opacity: 1; }
+/* the toast's Retry action must be clickable despite the pill's pointer-events: none */
+#toast button {
+  pointer-events: auto; margin-left: 10px; border: 0; cursor: pointer;
+  background: var(--bg); color: var(--ink); font: inherit; font-size: 12.5px;
+  padding: 4px 12px; border-radius: 999px;
+}
+
+/* ---------- connection banner (quiet, sync-poll heartbeat) ---------- */
+#connbanner,
+#offlinebanner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 70;
+  background: var(--accent-soft, #fff4e5); color: var(--ink);
+  font-size: 13px; font-weight: 600; text-align: center;
+  padding: 6px 12px; border-bottom: 1px solid var(--line);
+}
+#offlinebanner { background: #e8f0fe; }
 
 /* ---------- digest ---------- */
 .alert-line {
