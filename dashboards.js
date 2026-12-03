@@ -79,7 +79,19 @@ Views.ownerDash = (root) => {
     line.addEventListener("click", () => goRoute(r.route));
     exList.appendChild(line);
   });
-  if (!any) exList.appendChild(h('<div class="empty">✅ Nothing needs attention today.</div>'));
+  // OD-2 Deliverable C: a first-run owner (zero properties) gets the guided
+  // checklist in place of the "nothing needs attention" line. It is a
+  // rendering of data the dashboard already queries — no new surface, and it
+  // disappears the moment a property exists.
+  const checklist = onboardingChecklistHTML(db);
+  if (checklist) {
+    const oc = h('<div class="onboardingcard">' + checklist + "</div>");
+    oc.querySelectorAll(".onboarding-step").forEach((line) => {
+      line.addEventListener("click", () => goRoute(line.getAttribute("data-route")));
+    });
+    exList.appendChild(oc);
+  }
+  if (!any && !checklist) exList.appendChild(h('<div class="empty">✅ Nothing needs attention today.</div>'));
   wrap.appendChild(ex);
 
   // shortcuts
@@ -260,3 +272,34 @@ Views.tenantDash = (root) => {
   wireHistory(wrap);
   root.appendChild(wrap);
 };
+
+/* ---------- OD-2 Deliverable C: first-run guided checklist ---------- */
+/* Shown only while the owner has zero properties. Each step links to an
+   existing view; no new navigation. Pure function so render tests can assert
+   presence/absence and step wiring without a browser. */
+function onboardingChecklistHTML(data) {
+  if (!data || !Array.isArray(data.properties) || data.properties.length) return null;
+  const escL = typeof globalThis.esc === "function"
+    ? globalThis.esc
+    : (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const steps = [
+    { route: "properties", label: "Add your first property", hint: "Rooms and beds hang off it" },
+    { route: "tenants", label: "Move in your tenants", hint: "Or track enquiries until they do" },
+    { route: "settings", label: "Set your PG details, rent & UPI", hint: "Used on rent links and receipts" },
+    { route: "electricity", label: "Check meter readings & WhatsApp intake", hint: "Meter photos land here for review" },
+  ];
+  let html = '<div class="onboarding"><p class="sub"><b>Welcome!</b> Set up your PG in four short steps — click one to begin:</p>';
+  steps.forEach((s, i) => {
+    html += '<div class="alert-line onboarding-step" data-route="' + s.route + '"><span class="dot good"></span><span><b>' + (i + 1) + ".</b> " +
+      escL(s.label) + ' <span class="mutetext">' + escL(s.hint) + "</span></span></div>";
+  });
+  html += "</div>";
+  return html;
+}
+
+/* Node test surface (the browser resolves these as globals via index.html). */
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { onboardingChecklistHTML };
+}
+
