@@ -61,6 +61,7 @@ const db = {
   rent: [], receipts: [], readings: [], charges: [], meals_menu: [], meal_bookings: [],
   meal_passes: [], complaints: [], staff: [], attendance: [], payrolls: [], expenses: [],
   audit: [], settings: [],
+  attendance_events: [], headcount_events: [], // OD-3 camera events (dogfood)
 };
 let receiptSeq = 0;
 let auditSeq = 0;
@@ -379,6 +380,48 @@ function rpcImportV1(user, args) {
   return counts;
 }
 
+/* ---------- OD-3 camera events (dogfood only) ---------- */
+/* The match stub answers with the property's first active tenant so the
+   review → confirm → record flow is demonstrable without real profiles; a
+   face with no consenting profile is the production case this stand-in
+   cannot distinguish — the UI's unmatched card covers it. */
+function firstActiveTenantId() {
+  const t = db.tenants.find((r) => r.status === "active");
+  return t ? t.id : null;
+}
+function rpcMatchFace(user, args) {
+  if (!user || user.role === "tenant") return sendErr(403, "matching requires staff");
+  const id = firstActiveTenantId();
+  return id ? [{ tenant_id: id, match_score: 0.84, reference_photo_path: "" }] : [];
+}
+function rpcRecordAttendance(user, args) {
+  if (!user || user.role === "tenant") return sendErr(403, "recording attendance requires staff");
+  if (!args || !args.p_tenant_id) return sendErr(422, "p_tenant_id is required");
+  if (args.p_method === "manual" && args.p_match_score != null) return sendErr(422, "manual marks carry no match score");
+  const open = db.attendance_events.find((e) => e.tenant_id === args.p_tenant_id && e.local_date === args.p_local_date && e.status === "open");
+  if (open) return sendErr(409, "an open attendance event already exists for this tenant today");
+  const rec = {
+    id: uuid(), tenant_id: args.p_tenant_id, local_date: args.p_local_date,
+    method: args.p_method || "manual", match_score: args.p_match_score == null ? null : args.p_match_score,
+    captured_by: user.id, status: "open", created_at: iso(new Date()),
+  };
+  db.attendance_events.push(rec);
+  audit("attendance_events", rec.id, "create", user.id, "recorded " + rec.method + " attendance (stub)");
+  return rec;
+}
+function rpcLogHeadcount(user, args) {
+  if (!user || user.role === "tenant") return sendErr(403, "logging headcount requires staff");
+  if (!args || !args.p_property_id || !Number.isFinite(args.p_captured_count)) return sendErr(422, "property and count are required");
+  const rec = {
+    id: uuid(), property_id: args.p_property_id, captured_count: args.p_captured_count,
+    in_frame_limit: args.p_in_frame_limit == null ? null : args.p_in_frame_limit,
+    captured_by: user.id, created_at: iso(new Date()),
+  };
+  db.headcount_events.push(rec);
+  audit("headcount_events", rec.id, "create", user.id, "logged headcount " + rec.captured_count + " (stub)");
+  return rec;
+}
+
 /* ---------- meter-photo storage (dev stand-in for the private bucket) ---------- */
 /* SVG "LCD photos" so the review surface has real evidence to render. */
 const photoStore = new Map(); // path → svg bytes
@@ -467,6 +510,12 @@ function handleRest(req, res, url, body) {
       if (fn === "review_reading") return send(res, 200, rpcReviewReading(u, body));
       if (fn === "post_reading_charges") return send(res, 200, rpcPostReadingCharges(u, body));
       if (fn === "import_v1_backup") return send(res, 200, rpcImportV1(u, body));
+      /* OD-3 camera events (dogfood only): the match stub answers with the
+         property's first active tenant so the review → confirm → record
+         flow is demonstrable without real weights-backed profiles. */
+      if (fn === "match_face") return send(res, 200, rpcMatchFace(u, body));
+      if (fn === "record_attendance") return send(res, 200, rpcRecordAttendance(u, body));
+      if (fn === "log_headcount") return send(res, 200, rpcLogHeadcount(u, body));
     } catch (err) { return send(res, err.code || 500, { message: err.message }); }
     return send(res, 404, { message: "rpc not stubbed: " + fn });
   }

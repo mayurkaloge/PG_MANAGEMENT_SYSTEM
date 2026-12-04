@@ -235,6 +235,12 @@ function notPermitted(root, viewId) {
 }
 
 function render() {
+  /* OD-3: a leaving view closes its frame source — a live getUserMedia stream
+     must never outlive the camera view that opened it. */
+  if (typeof window !== "undefined" && typeof window.__pgmViewCleanup === "function") {
+    try { window.__pgmViewCleanup(); } catch (err) { console.error("view cleanup:", err); }
+    window.__pgmViewCleanup = null;
+  }
   view.innerHTML = "";
   const profile = api.cachedProfile();
   if (!signedIn || !profile) {

@@ -93,6 +93,10 @@ function blankDB() {
     payrolls: [],
     expenses: [],
     audit: [],
+    /* OD-3 camera events — JSON only, filled by the camera view's on-demand
+       fetch, never by boot; frames and embeddings can never land here. */
+    attendanceEvents: [],
+    headcountEvents: [],
   };
 }
 
@@ -229,7 +233,11 @@ function startLiveSync() {
     Object.assign(db, data);
     if (!db.settings) db.settings = blankDB().settings;
     saveSnapshotFromDB();
-    if (!meta.first && !document.querySelector(".overlay")) render();
+    /* The camera view holds a live frame source (getUserMedia or a playing
+       video file); a background sync re-render would run the view cleanup
+       and kill detection mid-run. Sync data still lands in db and replays
+       when the view re-renders on navigation. */
+    if (!meta.first && !document.querySelector(".overlay") && !window.__pgmCameraActive) render();
   }, 5000);
 }
 
@@ -305,17 +313,26 @@ function save(collection, record, action, label) {
     });
 }
 
-/* The queue's replay runner: the same commit path, errors reported through
-   the mapped surface, then rethrown so the queue can classify — offline
-   keeps the op queued, other failures drop it (already reported). */
+/* The queue's replay runner: the same commit path user actions take, errors
+   reported through the mapped surface, then rethrown so the queue can
+   classify — offline keeps the op queued, other failures drop it (already
+   reported). Camera-event ops (action "rpc") replay through their D1 RPC;
+   a "already exists" rejection means the event was recorded before the
+   queue saw it — the op is consumed, never duplicated (conflict-safe). */
 function replayOne(op) {
-  return commitRecord(op.collection, op.record, op.action, op.label)
-    .catch((err) => {
-      // Offline failures are reported by replayWriteQueue's summary toast —
-      // saveError's extra "lost contact" resync toast would only repeat it.
-      if (api.classifyError(err) !== "offline") handleSaveError(err);
-      throw err;
-    });
+  const spec = op && op.action === "rpc" ? CAMERA_RPC[op.collection] : null;
+  const run = spec
+    ? () => api.rpc(spec.rpc, spec.toArgs(op.record)).catch((err) => {
+        if (/already exists/i.test(String(err && err.message || ""))) return; // already recorded — done
+        throw err;
+      })
+    : () => commitRecord(op.collection, op.record, op.action, op.label);
+  return run().catch((err) => {
+    // Offline failures are reported by replayWriteQueue's summary toast —
+    // saveError's extra "lost contact" resync toast would only repeat it.
+    if (api.classifyError(err) !== "offline") handleSaveError(err);
+    throw err;
+  });
 }
 
 /* ---------- multi-record flows (OD-2 Deliverable A) ---------- */
@@ -518,6 +535,44 @@ function postChargesRpc(readingId) {
     .then((posted) => refreshFromServer().then(() => posted));
 }
 
+/* ---------- OD-3 D2/D3: camera events — audited RPCs, offline-queued ---------- */
+/* The camera view's only write paths go through the D1 security-definer RPCs
+   (never a bare table insert), so the audit trigger and the one-open idempotency
+   guard hold for every writer. Offline, the confirmed event queues as plain
+   JSON and replays through the same RPC — an "already exists" reply on replay
+   means the work is already done (the one-open index), so the op is consumed
+   without duplicating: conflict-safe by construction. */
+const CAMERA_RPC = {
+  attendanceEvents: {
+    rpc: "record_attendance",
+    toArgs: (r) => ({
+      p_tenant_id: r.tenantId, p_local_date: r.localDate,
+      p_method: r.method, p_match_score: r.matchScore == null ? null : r.matchScore,
+    }),
+  },
+  headcountEvents: {
+    rpc: "log_headcount",
+    toArgs: (r) => ({
+      p_property_id: r.propertyId, p_captured_count: r.capturedCount,
+      p_in_frame_limit: r.inFrameLimit == null ? null : r.inFrameLimit,
+    }),
+  },
+};
+
+function commitCameraEvent(collection, record) {
+  const spec = CAMERA_RPC[collection];
+  if (!spec) return Promise.reject(new Error("Unknown camera event collection: " + collection));
+  return api.rpc(spec.rpc, spec.toArgs(record)).catch((err) => {
+    if (api.classifyError(err) === "offline") {
+      // queue the event JSON only — never a frame, never an embedding
+      pgmOffline.enqueueOp({ collection, record, action: "rpc", label: spec.rpc, queuedAt: nowISO() });
+      toast(api.describeSaveError(err, (currentProfile() || {}).role).message);
+      return;
+    }
+    throw err;
+  });
+}
+
 /* ---------- digest (daily owner alerts) ---------- */
 function buildDigest() {
   const today = todayISO();
@@ -582,6 +637,7 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     save, commitRecord, handleSaveError, saveError, runFlow, replayOne,
     isOfflineMode, tryOfflineRestore, replayWriteQueue, onBackOnline, saveSnapshotFromDB,
+    commitCameraEvent, CAMERA_RPC,
     __setDB: (d) => { db = d; }, __db: () => db, blankDB,
   };
 }
