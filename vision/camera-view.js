@@ -146,6 +146,9 @@ function cameraView(root) {
     file.addEventListener("change", () => {
       if (file.files && file.files[0]) openFileSource(file.files[0]);
     });
+    /* paint rebuilds the frame — reapply the live state the source holds,
+       or every detection paint would flash the panel back to its idle look */
+    camFrameLive(!!state.source);
 
     // review area — the human gate
     const visible = state.reviews.filter((p) => p.kind === "match" || p.kind === "unmatched");
@@ -286,6 +289,7 @@ function cameraView(root) {
       onExhausted: () => { state.source = null; window.__pgmCameraActive = false; paint(); },
       onError: (err) => console.error("vision pipeline:", err && err.message),
     });
+    state.pipeline.start(); // createPipeline returns a stopped loop — run it
     paint();
   }
 
