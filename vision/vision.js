@@ -41,6 +41,28 @@ function cosineSimilarity(a, b) {
 
 /* ---------- frame sources: one interface, three implementations ---------- */
 
+/* The vendored face-api bundle loads on first camera use, not at boot — the
+   shell never pays for a 1.3 MB detector on ordinary pages. Same-origin path
+   (the precache lists it), resolved against the document base. */
+var FACE_API_SRC = "vendor/vision/face-api.js";
+var _faceApiLoad = null;
+
+function ensureFaceApi(doc) {
+  if (typeof faceapi !== "undefined") return Promise.resolve();
+  const d = doc || (typeof document !== "undefined" ? document : null);
+  if (!d) return Promise.reject(new Error("no document to load the face model bundle into"));
+  if (!_faceApiLoad) {
+    _faceApiLoad = new Promise((resolve, reject) => {
+      const s = d.createElement("script");
+      s.src = FACE_API_SRC;
+      s.onload = () => resolve();
+      s.onerror = () => { _faceApiLoad = null; reject(new Error("could not load the face model bundle (" + FACE_API_SRC + ")")); };
+      d.head.appendChild(s);
+    });
+  }
+  return _faceApiLoad;
+}
+
 /* Each source exposes: label, open() → Promise<target>, target() → the
    drawable element (or null while not ready), close(), and — fixtures only —
    next(), which advances the ordered set and returns null when exhausted. */
@@ -220,6 +242,7 @@ function createPipeline(opts) {
    same object Node tests require. */
 const PGM_VISION = {
   cosineSimilarity,
+  ensureFaceApi,
   cameraSource, videoFileSource, fixtureSource,
   faceApiProvider, describePrimary, createPipeline,
 };

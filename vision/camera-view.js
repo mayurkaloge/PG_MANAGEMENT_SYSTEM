@@ -230,6 +230,7 @@ function cameraView(root) {
       return;
     }
     try {
+      await PGM_VISION.ensureFaceApi();
       const src = PGM_VISION.cameraSource(videoEl());
       await src.open();
       camFrameLive(true);
@@ -248,6 +249,7 @@ function cameraView(root) {
     if (state.pipeline) state.pipeline.stop();
     if (state.source) await state.source.close().catch(() => {});
     try {
+      await PGM_VISION.ensureFaceApi();
       const src = PGM_VISION.videoFileSource(videoEl(), f);
       await src.open();
       camFrameLive(true);

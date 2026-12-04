@@ -375,3 +375,38 @@ test("precache: the vision block lists the bundle and every model asset, all on 
 function visionFilesIncludeRemote(listed) {
   return listed.some((f) => /^https?:|^\/\//.test(f));
 }
+
+test("ensureFaceApi resolves immediately when the bundle global is already present", async () => {
+  globalThis.faceapi = { stub: true };
+  try {
+    let docTouched = false;
+    await vision.ensureFaceApi({ createElement: () => { docTouched = true; return {}; } });
+    assert.equal(docTouched, false, "no script injection when faceapi exists");
+  } finally { delete globalThis.faceapi; }
+});
+
+test("ensureFaceApi injects the same-origin script once, retries after failure", async () => {
+  const injected = [];
+  const doc = {
+    createElement: (tag) => ({ tag }),
+    head: { appendChild: (s) => injected.push(s) },
+  };
+  // first load fails — the memo clears so a later camera use can retry
+  const p1 = vision.ensureFaceApi(doc);
+  assert.equal(injected.length, 1, "injects on first use");
+  assert.equal(injected[0].src, "vendor/vision/face-api.js", "same-origin path the precache lists");
+  injected[0].onerror();
+  await assert.rejects(p1, /could not load the face model bundle/);
+  // retry injects again; concurrent callers share the one script element
+  const p2 = vision.ensureFaceApi(doc);
+  const p3 = vision.ensureFaceApi(doc);
+  assert.equal(injected.length, 2, "one script element no matter how many callers");
+  injected[1].onload();
+  await p2; await p3;
+  // a successful load is never repeated (the real onload defines faceapi)
+  globalThis.faceapi = { stub: true };
+  try {
+    await vision.ensureFaceApi(doc);
+    assert.equal(injected.length, 2, "a successful load is never repeated");
+  } finally { delete globalThis.faceapi; }
+});
