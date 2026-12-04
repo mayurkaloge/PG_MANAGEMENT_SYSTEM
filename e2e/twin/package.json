@@ -1,0 +1,10 @@
+{
+  "name": "pgm-twin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OD-4 digital twin — test-only dependencies. NEVER imported by app code; never installed at the repo root.",
+  "type": "module",
+  "dependencies": {
+    "pg": "^8.16.0"
+  }
+}
