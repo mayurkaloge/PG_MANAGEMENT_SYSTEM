@@ -43,9 +43,13 @@ function attendanceRows(tenants, events, localDate) {
    sources draw into. actions: [{ label, primary, onClick }]. */
 function CameraCapture(props) {
   const node = h('<div class="camera-capture card"><h2>Camera</h2>' +
-    '<div class="cam-frame"><video class="cam-video" playsinline muted></video>' +
-    '<div class="cam-idle sub">' + esc(props.idleText || "Camera off — open the camera or pick a video file.") + "</div></div>" +
+    '<div class="cam-frame"></div>' +
     '<div class="actions" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>');
+  /* the video element is owned by the view and survives paints — a frame
+     source holds a playing element; swapping nodes would orphan it */
+  const frame = node.querySelector(".cam-frame");
+  frame.appendChild(props.video || h('<video class="cam-video" playsinline muted></video>'));
+  frame.appendChild(h('<div class="cam-idle sub">' + esc(props.idleText || "Camera off — open the camera or pick a video file.") + "</div>"));
   const actions = node.querySelector(".actions");
   (props.actions || []).forEach((a) => {
     const b = h('<button class="btn ' + (a.primary ? "primary" : "") + '">' + esc(a.label) + "</button>");
@@ -112,6 +116,7 @@ function cameraView(root) {
     headcount: null,
     propertyId: (profile.propertyIds || [])[0] || null,
     enrolling: null,        // tenant id mid-enrollment
+    videoEl: null,          // persistent video element, survives paints
   };
 
   /* cleanup when the app renders another view (hash change) — a live
@@ -132,6 +137,7 @@ function cameraView(root) {
     const file = h('<input type="file" accept="video/*" class="hidfile" hidden>');
     wrap.appendChild(file);
     wrap.appendChild(CameraCapture({
+      video: videoEl(),
       actions: [
         { label: state.source ? "Stop" : "Open camera", primary: !state.source, onClick: toggleCamera },
         { label: "Use a video file", onClick: () => file.click() },
@@ -215,8 +221,11 @@ function cameraView(root) {
     return state.provider;
   }
 
+  /* one persistent video element per view — frame sources hold it across
+     paints; a DOM query would return whichever node the last paint built */
   function videoEl() {
-    return wrap.querySelector(".cam-video");
+    if (!state.videoEl) state.videoEl = h('<video class="cam-video" playsinline muted></video>');
+    return state.videoEl;
   }
 
   async function toggleCamera() {
