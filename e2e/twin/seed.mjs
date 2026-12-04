@@ -54,9 +54,11 @@ async function grantConsent(tenantId, embedding) {
   await client.query("begin");
   await client.query("select set_config('request.jwt.claim.sub', $1, true)", [cfg.personas.manager.userId]);
   await client.query("set local role authenticated");
+  /* p_embedding is a native double precision[] — node-pg serializes a JS
+     array to the Postgres array literal. */
   const r = await client.query(
     "select * from public.set_face_consent($1, true, 'twin-seed', $2, '')",
-    [tenantId, "[" + embedding.join(",") + "]"]
+    [tenantId, embedding]
   );
   await client.query("commit");
   return r.rows[0];
