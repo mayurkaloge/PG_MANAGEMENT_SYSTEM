@@ -86,6 +86,13 @@ PSQL=(psql -X -q -v ON_ERROR_STOP=1 -h "$SOCKDIR" -p "$PGPORT" -U "$DB_USER" -d 
 log "applying auth_stub.sql"
 "${PSQL[@]}" -f supabase/tests/auth_stub.sql >/dev/null || fail "auth_stub.sql did not apply"
 
+# The stub grants schema usage only; real Supabase also grants table
+# privileges on storage.objects to the API roles. Without these, every
+# storage write through the gateway dies with "permission denied for
+# table objects" (the gateway runs as authenticated/service_role).
+log "granting storage.objects privileges to API roles"
+"${PSQL[@]}" -c "grant all on storage.objects to anon, authenticated, service_role;" >/dev/null || fail "storage.objects grants failed"
+
 log "applying migrations"
 for m in supabase/migrations/*.sql; do
   "${PSQL[@]}" -f "$m" >/dev/null || fail "migration did not apply: $m"

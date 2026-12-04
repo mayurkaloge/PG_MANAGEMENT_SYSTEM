@@ -181,7 +181,7 @@ section("AC-1.4 — production refs / committed fixtures bans");
   let prodHit = null;
   const walk = (dir, acc) => {
     for (const name of readdirSync(dir)) {
-      if (name === "node_modules" || name === "report" || name.startsWith(".")) continue;
+      if (name === "node_modules" || name === "report" || name === "test-results" || name.startsWith(".")) continue;
       const p = path.join(dir, name);
       if (statSync(p).isDirectory()) walk(p, acc);
       else acc.push(p);
