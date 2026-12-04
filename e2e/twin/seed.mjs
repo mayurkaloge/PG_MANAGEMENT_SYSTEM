@@ -67,11 +67,9 @@ async function main() {
   const P = cfg.personas, PR = cfg.property;
 
   try {
-    /* ---------- personas (trigger writes profiles) ---------- */
+    /* ---------- staff personas (trigger writes profiles) ---------- */
     await seedUser({ userId: P.owner.userId, email: P.owner.email, phone: P.owner.phone, role: "owner" });
     await seedUser({ userId: P.manager.userId, email: P.manager.email, phone: P.manager.phone, role: "manager" });
-    await seedUser({ userId: P.tenantA.userId, phone: P.tenantA.phone, role: "tenant", tenantId: P.tenantA.tenantId });
-    await seedUser({ userId: P.tenantB.userId, phone: P.tenantB.phone, role: "tenant", tenantId: P.tenantB.tenantId });
 
     /* manager → property assignment (RLS reach for rooms/beds/tenants ops) */
     await client.query("update public.profiles set property_ids = $1 where user_id = $2",
@@ -103,6 +101,11 @@ async function main() {
       [P.tenantA.tenantId, P.tenantA.phone, PR.beds.bed1A,
        P.tenantB.tenantId, P.tenantB.phone, PR.beds.bed1B]
     );
+
+    /* tenant personas AFTER the tenant rows exist: profiles.tenant_id is an
+       FK to public.tenants, so the link can only be written now. */
+    await seedUser({ userId: P.tenantA.userId, phone: P.tenantA.phone, role: "tenant", tenantId: P.tenantA.tenantId });
+    await seedUser({ userId: P.tenantB.userId, phone: P.tenantB.phone, role: "tenant", tenantId: P.tenantB.tenantId });
 
     /* sync bed occupancy with reality (the UI reads beds.status) */
     await client.query("update public.beds set status = 'occupied' where id = any($1)",
