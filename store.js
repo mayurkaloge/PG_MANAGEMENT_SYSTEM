@@ -233,7 +233,11 @@ function startLiveSync() {
     Object.assign(db, data);
     if (!db.settings) db.settings = blankDB().settings;
     saveSnapshotFromDB();
-    if (!meta.first && !document.querySelector(".overlay")) render();
+    /* The camera view holds a live frame source (getUserMedia or a playing
+       video file); a background sync re-render would run the view cleanup
+       and kill detection mid-run. Sync data still lands in db and replays
+       when the view re-renders on navigation. */
+    if (!meta.first && !document.querySelector(".overlay") && !window.__pgmCameraActive) render();
   }, 5000);
 }
 

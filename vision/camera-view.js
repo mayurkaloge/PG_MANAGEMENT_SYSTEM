@@ -117,6 +117,7 @@ function cameraView(root) {
   /* cleanup when the app renders another view (hash change) — a live
      getUserMedia stream must not outlive the view that opened it */
   window.__pgmViewCleanup = () => {
+    window.__pgmCameraActive = false;
     if (state.pipeline) state.pipeline.stop();
     if (state.source) state.source.close().catch(() => {});
   };
@@ -225,6 +226,7 @@ function cameraView(root) {
       state.pipeline = null;
       await state.source.close().catch(() => {});
       state.source = null;
+      window.__pgmCameraActive = false;
       camFrameLive(false);
       paint();
       return;
@@ -261,13 +263,16 @@ function cameraView(root) {
 
   function startPipeline(src) {
     state.source = src;
+    /* a live source pins the view: background sync re-renders must not run
+       the view cleanup and kill detection mid-run (store.js reads this) */
+    window.__pgmCameraActive = true;
     state.reviews = []; // a new session — the gate resets with the source
     state.pipeline = PGM_VISION.createPipeline({
       source: src,
       provider: provider(),
       pollMs: src.label === "fixture" ? 250 : 900,
       onDetections: (faces) => { (faces || []).forEach(handleFace); paint(); },
-      onExhausted: () => { state.source = null; paint(); },
+      onExhausted: () => { state.source = null; window.__pgmCameraActive = false; paint(); },
       onError: (err) => console.error("vision pipeline:", err && err.message),
     });
     paint();
