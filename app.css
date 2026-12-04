@@ -230,3 +230,32 @@ footer.credits { max-width: 980px; margin: 0 auto; padding: 0 12px 34px; color: 
 .meter-photo { width: 132px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--line); }
 .meter-read { flex: 1; min-width: 0; }
 .meter-read .d { margin: 2px 0; }
+
+/* ---------- OD-3 D3: camera attendance ---------- */
+.cam-frame {
+  position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 420px;
+  border-radius: 10px; overflow: hidden; background: var(--line);
+  display: grid; place-items: center; margin-bottom: 10px;
+}
+.cam-frame video { width: 100%; height: 100%; object-fit: cover; display: none; }
+.cam-frame.live video { display: block; }
+.cam-frame.live .cam-idle { display: none; }
+.review-area { display: grid; gap: 10px; }
+.match-card {
+  display: flex; gap: 12px; align-items: center; padding: 10px 12px;
+  border: 1px solid var(--line); border-left: 3px solid var(--good);
+  border-radius: 10px; background: var(--card, #fff);
+}
+.match-card.unmatched { border-left-color: var(--accent); }
+.match-card .thumb { width: 56px; height: 56px; border-radius: 8px; overflow: hidden; background: var(--brand-soft); display: grid; place-items: center; flex: none; }
+.match-card .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.match-card .grow { flex: 1; min-width: 0; }
+.match-card .t { font-weight: 600; }
+.match-card .d { color: var(--mute); font-size: 13px; }
+.match-card .actions { display: flex; flex-direction: column; gap: 6px; }
+.headcount-dial .dial { display: flex; align-items: baseline; gap: 10px; margin: 6px 0 10px; }
+.headcount-dial .dial .v { font: 700 34px "Outfit", sans-serif; color: var(--brand); }
+.headcount-dial .dial .k { color: var(--mute); font-size: 13px; }
+.item.enroll { display: block; background: var(--brand-soft); border-radius: 8px; padding: 10px; margin-top: 6px; }
+.consenttext { font-size: 13.5px; line-height: 1.45; }
+.enroll input.basis { flex: 1; min-width: 200px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; font: 500 13.5px "Inter", sans-serif; }

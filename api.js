@@ -54,7 +54,13 @@ function toSnakeRow(rec) {
   return o;
 }
 
-/* Postgres tables behind each of the app's camelCase collections. */
+/* Postgres tables behind each of the app's camelCase collections. The two
+   camera-event collections (OD-3) are fetched on demand by the camera view —
+   not at boot (see BOOT_EXCLUDED) — so snapshots and exports stay lean and
+   the boot payload never grows with the event log. Face profiles are
+   deliberately NOT here: matching runs inside the match_face RPC (below),
+   so the table name never crosses this file and embeddings never leave the
+   database (the biometric-exclusion locked decision). */
 const COLLECTION_TABLE = {
   properties: "properties", rooms: "rooms", beds: "beds", tenants: "tenants",
   bookings: "bookings", agreements: "agreements", rent: "rent", receipts: "receipts",
@@ -62,9 +68,12 @@ const COLLECTION_TABLE = {
   mealBookings: "meal_bookings", mealPasses: "meal_passes", complaints: "complaints",
   staff: "staff", attendance: "attendance", payrolls: "payrolls", expenses: "expenses",
   audit: "audit", settings: "settings",
+  attendanceEvents: "attendance_events", headcountEvents: "headcount_events",
 };
 /* settings is a singleton row, not a list; it is loaded separately. */
-const LIST_COLLECTIONS = Object.keys(COLLECTION_TABLE).filter((c) => c !== "settings");
+const BOOT_EXCLUDED = new Set(["attendanceEvents", "headcountEvents"]);
+const LIST_COLLECTIONS = Object.keys(COLLECTION_TABLE)
+  .filter((c) => c !== "settings" && !BOOT_EXCLUDED.has(c));
 
 /* ---------- errors ---------- */
 function ConflictError(message) { this.name = "ConflictError"; this.message = message || "This record changed elsewhere. Reload to see the latest before saving."; }
@@ -263,13 +272,43 @@ async function rpc(fn, args) {
 }
 
 /* ---------- D4 meter-photo evidence ---------- */
-/* A short-lived signed URL for a meter photo in the private meter-photos
-   bucket — the reviewer's browser fetches it directly; the photo itself is
-   never public and the URL expires with the review session's need. */
-async function photoUrl(path) {
-  const { data, error } = await sb().storage.from("meter-photos").createSignedUrl(path, 600);
+/* A short-lived signed URL for a private-bucket object — the reviewer's
+   browser fetches it directly; the object itself is never public and the URL
+   expires with the review session's need. Defaults to the meter-photos
+   bucket; the OD-3 camera view passes "face-reference" for thumbnails. */
+async function photoUrl(path, bucket) {
+  const { data, error } = await sb().storage.from(bucket || "meter-photos").createSignedUrl(path, 600);
   if (error) throw error;
   return data.signedUrl;
+}
+
+/* ---------- OD-3 D2/D3: face matching through the match_face RPC ---------- */
+/* Matching runs inside the match_face security-definer RPC (exact cosine over
+   consenting, unrevoked profiles). This file deliberately never names the
+   face-profile table and embeddings never leave the database — a stronger
+   guarantee than holding them in page memory (the biometric-exclusion
+   locked decision, asserted in test/d1-schema.test.mjs). Zero rows back
+   means no match, a normal outcome the UI shows an unmatched card for —
+   never an error. */
+async function matchFace(descriptor, threshold) {
+  const { data, error } = await sb().rpc("match_face", {
+    p_embedding: descriptor,
+    p_threshold: threshold == null ? 0.6 : threshold,
+  });
+  if (error) throw error;
+  const row = (data || [])[0];
+  return row ? { tenantId: row.tenant_id, score: row.match_score, photoPath: row.reference_photo_path } : null;
+}
+
+/* The one reference photo per consenting tenant, uploaded at enrollment
+   into the private face-reference bucket at {tenant_id}/{ts}.jpg. */
+async function uploadFaceReference(tenantId, blob) {
+  const path = tenantId + "/" + Date.now() + ".jpg";
+  const { error } = await sb().storage.from("face-reference").upload(path, blob, {
+    contentType: "image/jpeg", upsert: false,
+  });
+  if (error) throw error;
+  return path;
 }
 
 /* ---------- live sync (poll) ---------- */
@@ -315,7 +354,7 @@ const api = {
   ConflictError, AuthError, pgmConfig, pgmConfigured,
   getSession, signInPassword, signInOtp, verifyOtp, signOut, fetchProfile, cachedProfile, restoreProfile,
   fetchCollection, fetchAll, insertRow, updateRow, updateRowUnchecked, deleteRow, rpc, saveSettingsRow,
-  photoUrl,
+  photoUrl, matchFace, uploadFaceReference,
   startSync, stopSync, markSynced, onConnectionChange,
   classifyError, describeSaveError,
   /* test hook: drop the cached client so a test can inject a fresh stub */

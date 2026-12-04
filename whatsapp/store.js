@@ -201,6 +201,50 @@ function makeStore(env, fetchImpl) {
         } });
       return true;
     },
+
+    /* ---------- OD-3 D4: camera-event alerts ---------- */
+
+    /* The property's alert rules row (00010 ships one per property,
+       flags default false — the inert-by-default posture). */
+    async getAlertRule(propertyId) {
+      if (!propertyId) return null;
+      const rows = await select("alert_rules", { property_id: "eq." + propertyId });
+      return rows && rows[0] ? rows[0] : null;
+    },
+
+    /* Alert rows already written for this rule today — the send-budget
+       counter. */
+    async countAlertsForDay(ruleId, day) {
+      const rows = await select("alert_log", { rule_id: "eq." + ruleId, day: "eq." + day });
+      return rows ? rows.length : 0;
+    },
+
+    /* Every fired alert is logged BEFORE the send; the one-open unique
+       index (rule_id, subject, day) rejects the second insert with 409 —
+       that rejection is the dedupe, not a failure. */
+    async insertAlertLog(ruleId, subject, day, templateName, payload) {
+      try {
+        await insert("alert_log", {
+          rule_id: ruleId, subject: subject, day: day,
+          channel: "whatsapp", template_name: templateName,
+          payload: payload || {},
+        });
+      } catch (err) {
+        if (err && err.status === 409) { err.duplicate = true; throw err; }
+        throw err;
+      }
+    },
+
+    /* ---------- daily attendance summary (digest exception input) ---------- */
+
+    /* Today's attendance across all properties, joined to tenant names —
+       the digest's attendance-summary exception reads this. */
+    async getAttendanceForDay(day) {
+      return select("attendance_events",
+        { local_date: "eq." + day, status: "eq.open" },
+        "id,tenant_id,local_date,method,match_score,tenants(name)");
+    },
+
     async insertMealPass(guestName, date, meal, price) {
       await insert("meal_passes", { guest_name: guestName, date: date, meal: meal, price: price, paid: false });
     },
