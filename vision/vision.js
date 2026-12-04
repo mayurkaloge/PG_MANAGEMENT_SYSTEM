@@ -169,10 +169,16 @@ function faceApiProvider(opts) {
       await faceapi.nets.faceLandmark68Net.loadFromUri(modelUrl);
       await faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl);
     })();
+    /* a failed load clears the memo — the next poll retries; without this,
+       one flaky fetch kills the pipeline for the whole session */
+    ready.catch(() => { ready = null; });
     return ready;
   }
   return {
     label: "face-api",
+    /* pre-fetch the bundle + weights outside the detection loop so a cold
+       first load cannot sit inside a poll tick */
+    warm() { return ensure(); },
     async detect(target) {
       await ensure();
       const results = await faceapi
