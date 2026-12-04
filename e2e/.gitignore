@@ -1,0 +1,7 @@
+node_modules/
+report/*
+!report/generate.mjs
+test-results/
+twin.env
+playwright/.cache/
+*.log

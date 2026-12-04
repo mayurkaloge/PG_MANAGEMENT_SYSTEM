@@ -1,0 +1,13 @@
+{
+  "name": "pgm-e2e-harness",
+  "private": true,
+  "type": "module",
+  "description": "OD-4 D2/D3 headless E2E harness — test-only dependencies; the app itself stays dependency-free.",
+  "scripts": {
+    "test": "playwright test",
+    "twin:reset": "bash twin/reset.sh"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0"
+  }
+}
