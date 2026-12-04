@@ -33,10 +33,11 @@ if [ ! -x node_modules/.bin/playwright ]; then
   npm ci --no-audit --no-fund
 fi
 
-# 3. measurements.ndjson and playwright.json are per-run inputs; the report
-#    must never mix runs.
-rm -rf "$HERE/report"
-mkdir -p "$HERE/report"
+# 3. One run, one report: clear the previous run's outputs. Only the outputs —
+#    the generator itself is tracked code that lives in this directory.
+rm -rf "$HERE/report/html" "$HERE/report/artifacts"
+rm -f "$HERE/report/playwright.json" "$HERE/report/measurements.ndjson" "$HERE/report/report.md"
+mkdir -p "$HERE/report/artifacts"
 
 # 4. The suite. Headless Chromium, three viewports, zero retries.
 set +e
