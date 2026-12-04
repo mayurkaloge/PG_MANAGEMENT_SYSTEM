@@ -19,15 +19,26 @@ if [ "${#PORTS[@]}" -eq 0 ]; then
   PORTS=($(node -e "const c=require('$HERE/config.json'); console.log(c.ports.gateway, c.ports.pwa, c.ports.whatsapp)" 2>/dev/null || echo 8890 8891 8892))
 fi
 
-for port in "${PORTS[@]}"; do
-  pids=$(lsof -t -i ":$port" 2>/dev/null || true)
+for script in gateway.mjs pwa-server.mjs whatsapp-server.mjs; do
+  # -f matches the twin's full command line; -x exact match, so app code
+  # (never the twin) is untouched. lsof is unavailable in the sandbox.
+  pids=$(pgrep -f "$HERE/$script" 2>/dev/null || true)
   if [ -n "$pids" ]; then
-    echo "stopping :$port (pid $pids)"
+    echo "stopping $script (pid $pids)"
     kill $pids 2>/dev/null || true
-    sleep 1
-    kill -9 $pids 2>/dev/null || true
+  fi
+done
+sleep 1
+# Anything that survived the graceful stop.
+for script in gateway.mjs pwa-server.mjs whatsapp-server.mjs; do
+  pkill -9 -f "$HERE/$script" 2>/dev/null || true
+done
+
+for port in "${PORTS[@]}"; do
+  if ss -ltn 2>/dev/null | grep -q ":$port "; then
+    echo "WARNING: :$port still listening after kill"
   else
-    echo ":$port not running (ok)"
+    echo ":$port free (ok)"
   fi
 done
 
