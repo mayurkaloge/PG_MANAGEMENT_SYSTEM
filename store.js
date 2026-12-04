@@ -582,6 +582,6 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     save, commitRecord, handleSaveError, saveError, runFlow, replayOne,
     isOfflineMode, tryOfflineRestore, replayWriteQueue, onBackOnline, saveSnapshotFromDB,
-    __setDB: (d) => { db = d; }, __db: () => db,
+    __setDB: (d) => { db = d; }, __db: () => db, blankDB,
   };
 }
