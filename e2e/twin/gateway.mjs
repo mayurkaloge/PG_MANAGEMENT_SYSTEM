@@ -106,7 +106,7 @@ function apiKeyOf(req) {
 }
 
 /* ---------- auth ---------- */
-function userSync(id) { return PASSWORDS.users[id] || null; }
+function userSync(id) { return PASSWORDS[id] || null; }
 
 function newSession(userId) {
   const access = "twin-" + crypto.randomUUID();

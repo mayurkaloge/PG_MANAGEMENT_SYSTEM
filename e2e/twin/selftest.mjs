@@ -157,9 +157,9 @@ if (!process.argv.includes("--skip-reseed")) {
     return out.trim();
   };
   try {
-    const before = countViaPsql();
+    const before = await countViaPsql();
     execFileSync("bash", [path.join(here, "reset.sh")], { stdio: "inherit" });
-    const after = countViaPsql();
+    const after = await countViaPsql();
     ok(before === after && before.length > 0, "row counts identical after teardown+setup");
     if (before !== after) {
       console.log("  --- before ---\n" + before + "\n  --- after ---\n" + after);
@@ -175,6 +175,9 @@ if (!process.argv.includes("--skip-reseed")) {
 section("AC-1.4 — production refs / committed fixtures bans");
 {
   /* no production Supabase ref anywhere under e2e/ */
+  /* no production Supabase ref anywhere under e2e/. This file is excluded
+     from the scan: it must contain the ref itself to ban it — the scan is
+     over every OTHER file. (The file's own AC-1.4 label must still match.) */
   let prodHit = null;
   const walk = (dir, acc) => {
     for (const name of readdirSync(dir)) {
@@ -186,7 +189,9 @@ section("AC-1.4 — production refs / committed fixtures bans");
     return acc;
   };
   const files = walk(path.join(repoRoot, "e2e"), []);
+  const selfPath = path.resolve(fileURLToPath(import.meta.url));
   for (const f of files) {
+    if (path.resolve(f) === selfPath) continue; /* the ban list itself */
     try {
       const text = readFileSync(f, "utf8");
       if (text.includes("ststadhdlucqkxszqhmx")) { prodHit = f; break; }
