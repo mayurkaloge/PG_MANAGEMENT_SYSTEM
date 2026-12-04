@@ -1,5 +1,6 @@
 node_modules/
-report/
+report/*
+!report/generate.mjs
 test-results/
 twin.env
 playwright/.cache/
