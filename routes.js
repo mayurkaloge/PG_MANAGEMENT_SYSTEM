@@ -27,6 +27,7 @@ const TAB_MAPPING = [
    enforcement (boundary invariant); this map only keeps the UI honest. */
 const ROUTE_ROLES = {
   dash: ["owner", "manager", "tenant"],
+  camera: ["manager"],
   properties: ["owner", "manager"],
   bookings: ["owner", "manager"],
   tenants: ["owner", "manager"],
@@ -44,12 +45,12 @@ const ROUTE_ROLES = {
    is a drill-down, not a parallel tab. The tenant stays on one screen. */
 const ROLE_NAV = {
   owner: ["dash", "rent", "tenants", "properties", "bookings", "electricity", "meals", "complaints", "staff", "money", "history", "settings"],
-  manager: ["dash", "rent", "tenants", "properties", "bookings", "electricity", "meals", "complaints", "staff", "history"],
+  manager: ["dash", "camera", "rent", "tenants", "properties", "bookings", "electricity", "meals", "complaints", "staff", "history"],
   tenant: ["dash"],
 };
 
 const NAV_LABELS = {
-  dash: "Dashboard", properties: "Property", bookings: "Bookings", tenants: "Tenants",
+  dash: "Dashboard", camera: "Camera", properties: "Property", bookings: "Bookings", tenants: "Tenants",
   rent: "Rent", electricity: "Electricity", meals: "Meals", complaints: "Complaints",
   staff: "Staff", money: "P & L", history: "History", settings: "Settings",
 };
