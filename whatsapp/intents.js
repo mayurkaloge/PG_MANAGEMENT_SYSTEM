@@ -251,6 +251,20 @@ function buildDigestExceptions(rows, now) {
   const unverified = tenants.filter((t) => t.status === "active" && (t.aadhaar_status !== "verified" || t.police_status !== "verified"));
   if (unverified.length) out.push({ sev: "warn", label: unverified.length + " tenant" + (unverified.length > 1 ? "s" : "") + " with pending verification (Aadhaar/police)" });
 
+  /* OD-3: daily attendance summary — a good-news exception. Says who was
+     marked (names, never scores or any face data) and by what method. */
+  const attendanceRows = rows.attendance || [];
+  if (attendanceRows.length) {
+    const byName = attendanceRows.map((a) => (a.tenants && a.tenants.name) || "tenant");
+    const faceCount = attendanceRows.filter((a) => a.method === "face").length;
+    out.push({
+      sev: "good",
+      label: "Attendance: " + byName.length + " marked today (" +
+        faceCount + " by face, " + (byName.length - faceCount) + " manual) — " +
+        byName.join(", "),
+    });
+  }
+
   const dayAgo = new Date(new Date(now ? now : Date.now()).getTime() - 24 * 3600 * 1000).toISOString().slice(0, 10);
   const moveIns = tenants.filter((t) => t.status === "active" && t.joined_on && t.joined_on >= dayAgo).length;
   const moveOuts = tenants.filter((t) => t.status === "checked_out" && t.checked_out_on && t.checked_out_on >= dayAgo).length;

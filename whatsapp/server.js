@@ -25,6 +25,7 @@ const intents = require("./intents");
 const charts = require("./charts");
 const pipeline = require("./pipeline");
 const ocr = require("./ocr");
+const alerts = require("./alerts");
 const { makeStore } = require("./store");
 const { makeMeta } = require("./meta");
 
@@ -250,19 +251,40 @@ async function handleMessage(parsed, deps) {
   }
 }
 
+/* Camera-event ingestion (OD-3 D4): the manager view posts compact
+   descriptors — an unmatched face or a headcount — never frames, never
+   identities. Gated by the same shared token as the webhook's verify
+   token (the camera view runs same-origin in the PWA). Evaluation is
+   inline here (the meter-photo case precedent) plus the digest tick
+   for time-based rules; single-process, no locks — acceptable at one
+   property, a documented limitation. Every outcome is a 200 with a
+   reason: a camera event can never 500 the service. */
+async function handleCameraEvent(body, deps) {
+  const event = body && typeof body === "object" ? body : {};
+  const result = await alerts.ingestCameraEvent(deps, {
+    type: event.type,
+    propertyId: event.propertyId,
+    count: event.count,
+  });
+  return { ok: true, alerted: result.alerted, reason: result.reason || null };
+}
+
 /* Digest: the buildDigest exception list over live data, sent as a
    template message (bot-initiated). With preview=true it returns the
    text instead of sending (the owner's in-window "digest" question). */
 async function buildAndSendDigest(deps, ownerPhone, preview) {
   const { store, meta, now } = deps;
   const month = intents.thisMonth();
-  const [rentRows, complaints, readings, tenants] = await Promise.all([
+  const at = now();
+  const [rentRows, complaints, readings, tenants, attendance] = await Promise.all([
     store.getRentAll(), store.getComplaints(), store.getReadings(), store.getTenants(),
+    store.getAttendanceForDay ? store.getAttendanceForDay(at.toISOString().slice(0, 10)) : Promise.resolve([]),
   ]);
   const exceptions = intents.buildDigestExceptions({
     rentRows: rentRows || [], complaints: complaints || [],
     readings: readings || [], tenants: tenants || [],
-  }, now().toISOString());
+    attendance: attendance || [],
+  }, at.toISOString());
   const text = intents.digestText(exceptions, month);
   if (!preview && ownerPhone) {
     await meta.sendTemplate(ownerPhone, "daily_digest", "en", [text]);
@@ -321,7 +343,18 @@ function makeApp(env, overrides) {
     };
   }
 
-  const deps = { store, meta, now, ocrProvider };
+  /* OD-3 D4 alert config: inert unless the operator flips both the
+     template-approval flag (after Meta approves) and the recipient.
+     Budget is the daily send cap per rule. */
+  const alertCfg = {
+    templatesApproved: env.WHATSAPP_ALERT_TEMPLATES_APPROVED === "true",
+    ownerPhone: env.WHATSAPP_OWNER_PHONE || null,
+    budget: Number(env.WHATSAPP_ALERT_DAILY_BUDGET) > 0
+      ? Number(env.WHATSAPP_ALERT_DAILY_BUDGET)
+      : alerts.DEFAULT_DAILY_BUDGET,
+  };
+
+  const deps = { store, meta, now, ocrProvider, alerts: alertCfg };
 
   async function handler(req, res) {
     if (req.method === "GET" && req.url === "/healthz") {
@@ -330,7 +363,7 @@ function makeApp(env, overrides) {
       return;
     }
     const pathname = req.url.split("?")[0];
-    if (pathname !== "/webhook") {
+    if (pathname !== "/webhook" && pathname !== "/camera-event") {
       res.writeHead(404, { "content-type": "text/plain" });
       res.end("not found");
       return;
@@ -358,6 +391,23 @@ function makeApp(env, overrides) {
     try { raw = await readBody(req); }
     catch (_) { res.writeHead(400, { "content-type": "text/plain" }); res.end("bad body"); return; }
 
+    if (pathname === "/camera-event") {
+      /* The manager view's own token — not Meta's HMAC (this call does
+         not come from Meta). A wrong token is a flat 401 before parsing. */
+      if (req.headers["x-camera-token"] !== serverCfg.verifyToken) {
+        res.writeHead(401, { "content-type": "text/plain" });
+        res.end("unauthorized");
+        return;
+      }
+      let evt;
+      try { evt = JSON.parse(raw.toString("utf8")); }
+      catch (_) { res.writeHead(400, { "content-type": "text/plain" }); res.end("bad json"); return; }
+      const out = await handleCameraEvent(evt, deps);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(out));
+      return;
+    }
+
     if (!signatureOk(raw, req.headers["x-hub-signature-256"], serverCfg.appSecret)) {
       res.writeHead(401, { "content-type": "text/plain" });
       res.end("invalid signature");
@@ -379,7 +429,7 @@ function makeApp(env, overrides) {
     }
   }
 
-  return { handler, deps, handleMessage, buildAndSendDigest, startDigestSchedule };
+  return { handler, deps, handleMessage, buildAndSendDigest, startDigestSchedule, handleCameraEvent };
 }
 
 function startServer(env, port, overrides) {
