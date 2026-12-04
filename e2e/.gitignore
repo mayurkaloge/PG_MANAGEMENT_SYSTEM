@@ -1,4 +1,6 @@
 node_modules/
-*.log
-twin.env
 report/
+test-results/
+twin.env
+playwright/.cache/
+*.log

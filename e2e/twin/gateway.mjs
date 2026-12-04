@@ -29,6 +29,18 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import pg from "pg";
 
+/* PostgREST wire format for date/time/numeric columns. node-pg's default
+   parsers hand back JS Date objects and strings; JSON-serializing those
+   gives time-qualified ISO stamps the app's date-string handling
+   (e.g. joinedOn + "T00:00:00") can't parse — production Supabase sends
+   plain column strings and JSON numbers, so the twin mirrors that. */
+pg.types.setTypeParser(1082, (v) => v);                            // date
+pg.types.setTypeParser(1083, (v) => v);                            // time
+pg.types.setTypeParser(1114, (v) => v && v.replace(" ", "T"));     // timestamp
+pg.types.setTypeParser(1184, (v) => v && v.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00")); // timestamptz
+pg.types.setTypeParser(1700, Number);                              // numeric
+pg.types.setTypeParser(20, Number);                                // int8
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(readFileSync(path.join(here, "config.json"), "utf8"));
 
@@ -56,13 +68,34 @@ const signedUrls = new Map();    // token → { bucket, path }
 const objectBytes = new Map();   // bucket/path → { bytes, mime }
 
 /* ---------- pg ---------- */
-let pgClient = null;
+/* A pool, not a shared client: every /rest/v1 request runs inside a
+   transaction on its own checked-out connection (begin / set_config /
+   set local role). A single shared client lets concurrent requests
+   interleave on one connection — another request's commit or rollback
+   drops this transaction's role and jwt-claim context mid-flight, so
+   writes randomly run with auth.uid() = null (RLS 42501) or without RLS
+   at all (null-actor rows). The app's reconnect burst and 5s sync poll
+   make concurrency the normal case, not the exception. */
+let pgPool = null;
 async function pg_() {
-  if (!pgClient) {
-    pgClient = new pg.Client({ connectionString: DB });
-    await pgClient.connect();
+  if (!pgPool) pgPool = new pg.Pool({ connectionString: DB, max: 8 });
+  return pgPool;
+}
+
+async function withTx_(pool, setup, fn) {
+  const c = await pool.connect();
+  try {
+    await c.query("begin");
+    for (const s of setup) await c.query(s.q, s.params);
+    const out = await fn(c);
+    await c.query("commit");
+    return out;
+  } catch (err) {
+    try { await c.query("rollback"); } catch (_) { /* connection already gone */ }
+    throw err;
+  } finally {
+    c.release();
   }
-  return pgClient;
 }
 
 /* ---------- wire helpers ---------- */
@@ -240,6 +273,39 @@ function quoteLiteral(v) {
 
 function ident(name) { return '"' + String(name).replace(/"/g, "") + '"'; }
 
+/* RPC arguments have no column type to consult, so a JSON number array is
+   ambiguous: PostgREST resolves it from the function signature (e.g.
+   match_face's p_embedding double precision[]). Cast to the parameter's
+   actual array type by looking up the function signature; text[] stays the
+   fallback for anything we can't resolve. */
+const rpcArgTypes = new Map(); // fn → { arg → udt_name }
+async function rpcArgTypesOf(c, fn) {
+  if (!rpcArgTypes.has(fn)) {
+    /* specific_name is proname suffixed with the OID (match_face_29006),
+       so resolve it through routines where routine_name is the bare name */
+    const r = await c.query(
+      "select p.parameter_name, p.data_type, p.udt_name from information_schema.parameters p" +
+      " join information_schema.routines r on r.specific_name = p.specific_name and r.specific_schema = p.specific_schema" +
+      " where r.routine_name = $1 and r.routine_schema = 'public' and p.parameter_name is not null",
+      [fn]
+    );
+    rpcArgTypes.set(fn, Object.fromEntries(r.rows.map((x) => [x.parameter_name, { data_type: x.data_type, udt_name: x.udt_name }])));
+  }
+  return rpcArgTypes.get(fn);
+}
+
+async function quoteRpcArg(c, fn, k, v) {
+  if (Array.isArray(v) && v.length && typeof v[0] === "number") {
+    const types = await rpcArgTypesOf(c, fn);
+    const t = types[k];
+    /* information_schema reports arrays as data_type ARRAY with udt_name
+       _float8 (the array type); the cast target is the ELEMENT type. */
+    const cast = t && t.data_type === "ARRAY" ? t.udt_name.slice(1) + "[]" : t || "text";
+    return "array[" + v.map((x) => "'" + String(x).replace(/'/g, "''") + "'").join(",") + "]::" + cast;
+  }
+  return quoteLiteral(v);
+}
+
 function buildWhere(filters) {
   if (!filters.length) return "true";
   return filters.map((f) => {
@@ -267,34 +333,18 @@ function buildWhere(filters) {
    (The wallet of a connection is reset by the transaction end: `set local`
    and set_config(..., true) are both transaction-scoped.) */
 async function withAuthedTx(uid, fn) {
-  const c = await pg_();
-  try {
-    await c.query("begin");
-    await c.query("select set_config('request.jwt.claim.sub', $1, true)", [uid || ""]);
-    await c.query("set local role authenticated");
-    const out = await fn(c);
-    await c.query("commit");
-    return out;
-  } catch (err) {
-    try { await c.query("rollback"); } catch (_) { /* connection already gone */ }
-    throw err;
-  }
+  const pool = await pg_();
+  return withTx_(pool, [
+    { q: "select set_config('request.jwt.claim.sub', $1, true)", params: [uid || ""] },
+    { q: "set local role authenticated" },
+  ], fn);
 }
 
 /* service-role requests (the WhatsApp store) run as service_role: BYPASSRLS,
    matching the Supabase contract the store documents. */
 async function withServiceTx(fn) {
-  const c = await pg_();
-  try {
-    await c.query("begin");
-    await c.query("set local role service_role");
-    const out = await fn(c);
-    await c.query("commit");
-    return out;
-  } catch (err) {
-    try { await c.query("rollback"); } catch (_) { /* connection already gone */ }
-    throw err;
-  }
+  const pool = await pg_();
+  return withTx_(pool, [{ q: "set local role service_role" }], fn);
 }
 
 function camelToSnake(s) { return s.replace(/[A-Z]/g, (m) => "_" + m.toLowerCase()); }
@@ -304,11 +354,42 @@ function toSnakeRow(rec) {
   return o;
 }
 
-function buildInsert(table, row) {
+/* PostgREST casts every JSON body value to the target column's type.
+   node-pg's literal path turns JS arrays into Postgres array literals —
+   right for true array columns (_uuid, _float8) but wrong for jsonb
+   columns like complaints.notes. So the serializers below take the
+   column's udt into account, resolved (and cached) from the schema. */
+const colTypeCache = new Map();
+async function jsonbColsOf(c, table) {
+  if (!colTypeCache.has(table)) {
+    const r = await c.query(
+      "select column_name from information_schema.columns where table_schema = 'public' and table_name = $1 and udt_name in ('jsonb','json')",
+      [table]
+    );
+    colTypeCache.set(table, new Set(r.rows.map((x) => x.column_name)));
+  }
+  return colTypeCache.get(table);
+}
+
+async function quoteFor(c, table, col, v) {
+  /* jsonb columns accept arrays AND plain objects as jsonb literals — a
+     nested object (e.g. meter gate_results {failed:[…], units, …}) would
+     otherwise hit quoteLiteral and reach Postgres as a bare {…} string,
+     which is a SQL syntax error. */
+  const isJsonb = (Array.isArray(v) || (v && typeof v === "object")) && (await jsonbColsOf(c, table)).has(col);
+  if (isJsonb) {
+    /* jsonb column: emit a jsonb literal, not a Postgres array literal */
+    return "$json$" + JSON.stringify(v).replace(/\$\$json\$\$/g, "") + "$json$::jsonb";
+  }
+  return quoteLiteral(v);
+}
+
+async function buildInsert(c, table, row) {
   const keys = Object.keys(row);
   if (!keys.length) throw new Error("empty insert");
   const cols = keys.map(ident).join(", ");
-  const vals = keys.map((k) => quoteLiteral(row[k])).join(", ");
+  const lits = await Promise.all(keys.map((k) => quoteFor(c, table, k, row[k])));
+  const vals = lits.join(", ");
   return `insert into ${ident(table)} (${cols}) values (${vals})`;
 }
 
@@ -345,8 +426,8 @@ async function handleRest(req, res, url, body) {
     try {
       const out = await runner(async (c) => {
         const keys = Object.keys(body || {});
-        const args = keys.map((k) => `${ident(k)} => ${quoteLiteral(body[k])}`).join(", ");
-        const q = `select * from ${ident(fn)}(${args})`;
+        const args = await Promise.all(keys.map((k) => quoteRpcArg(c, fn, k, body[k])));
+        const q = `select * from ${ident(fn)}(${args.join(", ")})`;
         const r = await c.query(q);
         /* PostgREST returns a scalar function's value as the JSON body
            directly — the app's rpc() helper hands data straight through. */
@@ -393,7 +474,7 @@ async function handleRest(req, res, url, body) {
     if (req.method === "POST") {
       if (!body || !Object.keys(body).length) return restError(res, 400, "empty insert body");
       const rows = await runner(async (c) => {
-        const r = await c.query(buildInsert(table, toSnakeRow(body)) + " returning " + colsSql);
+        const r = await c.query((await buildInsert(c, table, toSnakeRow(body))) + " returning " + colsSql);
         return r.rows;
       });
       return send(res, 201, rows);
@@ -404,7 +485,8 @@ async function handleRest(req, res, url, body) {
       const keys = Object.keys(patch);
       if (!keys.length) return restError(res, 400, "empty patch body");
       const rows = await runner(async (c) => {
-        const sets = keys.map((k) => `${ident(k)} = ${quoteLiteral(patch[k])}`).join(", ");
+        const lits = await Promise.all(keys.map((k) => quoteFor(c, table, k, patch[k])));
+        const sets = keys.map((k, i) => `${ident(k)} = ${lits[i]}`).join(", ");
         const r = await c.query(`update ${ident(table)} set ${sets} where ${where} returning ${colsSql}`);
         return r.rows;
       });
@@ -487,6 +569,22 @@ async function handleStorage(req, res, url, body, raw) {
 
 /* ---------- dispatcher ---------- */
 const server = http.createServer(async (req, res) => {
+  /* CORS: the twin PWA (:8891) and the gateway are different origins, and
+     supabase-js fetches cross-origin with apikey/authorization headers —
+     every response carries permissive CORS and preflights are answered,
+     mirroring how a public Supabase project behaves for the browser. */
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, {
+      "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS",
+      "access-control-allow-headers":
+        req.headers["access-control-request-headers"] ||
+        "apikey,authorization,content-type,prefer,x-client-info",
+      "access-control-max-age": "86400",
+    });
+    res.end();
+    return;
+  }
   const url = new URL(req.url, "http://x");
   try {
     if (url.pathname === "/healthz") {
