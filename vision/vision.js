@@ -176,7 +176,7 @@ function faceApiProvider(opts) {
     async detect(target) {
       await ensure();
       const results = await faceapi
-        .detectAllFaces(target, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+        .detectAllFaces(target, new faceapi.TinyFaceDetectorOptions({ inputSize: 608, scoreThreshold: 0.5 }))
         .withFaceLandmarks()
         .withFaceDescriptors();
       return results.map((r) => ({ box: r.detection.box, descriptor: Array.from(r.descriptor) }));
