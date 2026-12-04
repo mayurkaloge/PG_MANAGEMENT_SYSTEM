@@ -2,7 +2,7 @@
   "comment": "Single source of truth for the OD-4 digital twin (spec D1). All identities below are TWIN-ONLY: they never exist in production Supabase. Fixed UUIDs make teardown+setup deterministic (AC-1.3).",
   "ports": {
     "postgres": 5433,
-    "gateway": 8890,
+    "gateway": 8893,
     "pwa": 8891,
     "whatsapp": 8892
   },

@@ -30,6 +30,15 @@ SOCKDIR=$(node -e "console.log(require('$HERE/config.json').db.socketDir || '/tm
 fail() { echo "FAIL: $*" >&2; exit 1; }
 log() { echo "[twin] $*"; }
 
+# Pre-flight: refuse to start when a twin port is already held. ss is used
+# because lsof is unavailable in the sandbox. Prevents the twin from ever
+# binding over (or being blamed for) another thread's server.
+for port in "$GWPORT" "$PWAPORT" "$WAPORT"; do
+  if ss -ltn 2>/dev/null | grep -q ":$port "; then
+    fail "port $port is already in use — run 'bash e2e/twin/teardown.sh' first, or free the port"
+  fi
+done
+
 wait_http() { # url, tries
   local url="$1" tries="${2:-30}" i
   for ((i = 0; i < tries; i++)); do
