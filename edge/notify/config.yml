@@ -1,0 +1,80 @@
+# frigate-notify — the Frigate -> HTTP bridge (OD-5 Phase One)
+# ============================================================
+# Frigate's native event push is MQTT only — it cannot POST to an
+# arbitrary HTTP webhook. This bridge subscribes to the broker and
+# forwards entrance-zone person events to the PG Manager WhatsApp
+# service (POST /camera-event), authenticated with EDGE_EVENT_TOKEN.
+#
+# Docs: https://frigate-notify.0x2142.com
+# Mount: edge/docker-compose.yml binds this read-only at /app/config.yml.
+# The compose file passes these environment variables (from edge/.env):
+#   FN_FRIGATE__SERVER        <- frigate:8971 (static in compose)
+#   FN_FRIGATE__USERNAME      <- FRIGATE_UI_USERNAME
+#   FN_FRIGATE__PASSWORD      <- FRIGATE_UI_PASSWORD
+#   FN_FRIGATE__MQTT__ENABLED / FN_FRIGATE__MQTT__SERVER (static in compose)
+#   FN_ALERTS__WEBHOOK__ENABLED / FN_ALERTS__WEBHOOK__SERVER (static in compose)
+#   FN_EDGE_EVENT_TOKEN       <- EDGE_EVENT_TOKEN (the x-camera-token value)
+#   EDGE_PROPERTY_ID          <- the pilot property's UUID in PG Manager
+#
+# NOTE: template env vars must carry the FN_ prefix (frigate-notify
+# requirement) — that is why the token is read as FN_EDGE_EVENT_TOKEN.
+
+app:
+  # "events" = notify on every detected object (filtered below).
+  # "reviews" would require parsing Frigate review items; events is the
+  # simpler and sufficient mode for one camera/zone/label.
+  mode: events
+
+frigate:
+  # server / username / password arrive via FN_FRIGATE__* env (compose).
+  # Frigate 0.18 creates an admin user at first boot (password printed
+  # in `docker logs frigate`). Create a VIEWER user for the bridge and
+  # set FRIGATE_UI_USERNAME / FRIGATE_UI_PASSWORD in edge/.env.
+  mqtt:
+    # Collect events via MQTT — same broker Frigate publishes to.
+    # (Exactly one of mqtt/webapi may be enabled.)
+    enabled: true
+    server: mosquitto
+    port: 1883
+
+alerts:
+  general:
+    title: "PG Manager - entrance camera"
+    # Go reference layout producing ISO 8601 / RFC3339 — the
+    # /camera-event schema validates `timestamp` as parseable ISO 8601.
+    timeformat: 2006-01-02T15:04:05Z07:00
+    notify_once: true # one notification per tracked object, not per zone change
+  zones:
+    # Only the entrance zone may trigger a forward; anything outside a
+    # zone is dropped.
+    unzoned: drop
+    allow:
+      - entrance
+  labels:
+    # Person only — suppress every other label (the pilot's "suppress
+    # all other event types" boundary).
+    allow:
+      - person
+
+  webhook:
+    # THE forward: PG Manager WhatsApp service camera-event intake.
+    # The URL arrives via FN_ALERTS__WEBHOOK__SERVER (compose), built
+    # from WHATSAPP_SERVICE_URL in edge/.env.
+    enabled: true
+    method: POST
+    headers:
+      # The edge shared secret. server.js rejects a wrong token with 401
+      # before parsing the body.
+      - x-camera-token: "{{ env.Getenv \"FN_EDGE_EVENT_TOKEN\" }}"
+    # Body template = the /camera-event person-event schema. Byte-identical
+    # with the payload documented in docs/edge-runbook.md and exercised in
+    # test/d5-alerts.test.mjs. Fields the service ignores (count,
+    # snapshotPath) are omitted: snapshotPath would point at a file on
+    # this box — the service accepts and drops it, so we don't send it.
+    # NOTE: inside a YAML block scalar no quote escaping is needed —
+    # Go template actions use plain quotes.
+    template: >
+      {"type": "person", "propertyId": "{{ env.Getenv "EDGE_PROPERTY_ID" }}", "zone": "entrance", "timestamp": "{{ .Extra.FormattedTime }}"}
+
+# Every other alert provider is absent = disabled by default. The pilot
+# delivers through PG Manager only.
