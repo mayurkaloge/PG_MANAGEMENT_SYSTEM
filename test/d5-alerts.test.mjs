@@ -104,6 +104,13 @@ function deps(store, meta, overrides) {
 const UNMATCHED = { type: "unmatched-face", propertyId: "prop1" };
 const HEADCOUNT_OVER = { type: "headcount", propertyId: "prop1", count: 15 };
 
+/* OD-5: the edge box's person event (Frigate entrance zone). */
+const PERSON = {
+  type: "person", propertyId: "prop1", zone: "entrance",
+  timestamp: "2026-12-02T23:14:00Z",
+  snapshotPath: "/media/frigate/entrance/2026-12-02/clip.jpg", // stays on the box
+};
+
 /* ---------- pure evaluation ---------- */
 
 test("evaluate: unmatched face inside the quiet window fires alert_to_owner", () => {
@@ -157,6 +164,48 @@ test("evaluate: threshold 0 disables the occupancy rule regardless of count", ()
 test("evaluate: unknown event type and missing rules never fire", () => {
   assert.equal(alerts.evaluateCameraEvent(RULE, { type: "something-else" }, new Date("2026-12-02T23:30:00Z")).fired, false);
   assert.equal(alerts.evaluateCameraEvent(null, UNMATCHED, new Date("2026-12-02T23:30:00Z")).fired, false);
+});
+
+/* ---------- OD-5: person events (edge box) ---------- */
+
+test("evaluate: person event inside the quiet window fires with the spec wording", () => {
+  const v = alerts.evaluateCameraEvent(RULE, Object.assign({ propertyName: "Sunrise PG" }, PERSON), new Date("2026-12-02T23:14:00Z"));
+  assert.equal(v.fired, true);
+  assert.equal(v.subject, "unmatched-face", "the shipped dedupe subject is retained");
+  assert.equal(v.template, "alert_to_owner");
+  assert.equal(v.params[0], "Person detected at the Sunrise PG entrance at 2026-12-02 23:14 UTC during quiet hours.");
+});
+
+test("evaluate: person event without a property name degrades to the generic phrase", () => {
+  const v = alerts.evaluateCameraEvent(RULE, PERSON, new Date("2026-12-02T23:14:00Z"));
+  assert.equal(v.fired, true);
+  assert.equal(v.params[0], "Person detected at the PG entrance at 2026-12-02 23:14 UTC during quiet hours.");
+});
+
+test("evaluate: person event outside the quiet window does not fire", () => {
+  const v = alerts.evaluateCameraEvent(RULE, PERSON, new Date("2026-12-02T14:00:00Z"));
+  assert.equal(v.fired, false);
+  assert.equal(v.reason, "outside-quiet-window");
+});
+
+test("evaluate: person event on a disabled rule does not fire", () => {
+  const off = Object.assign({}, RULE, { stranger_after_hours_enabled: false });
+  const v = alerts.evaluateCameraEvent(off, PERSON, new Date("2026-12-02T23:14:00Z"));
+  assert.equal(v.fired, false);
+  assert.equal(v.reason, "rule-disabled");
+});
+
+test("ingest: person event shares the unmatched-face dedupe slot — one send per day", async () => {
+  const store = fakeStore();
+  const meta = fakeMeta();
+  const d = deps(store, meta);
+  const a = await alerts.ingestCameraEvent(d, UNMATCHED);
+  const b = await alerts.ingestCameraEvent(d, PERSON);
+  assert.equal(a.alerted, true);
+  assert.equal(b.alerted, false);
+  assert.equal(b.reason, "dedupe");
+  assert.equal(meta.calls.filter((c) => c.op === "sendTemplate").length, 1);
+  assert.equal(store.logRows.length, 1, "both sources write the same (rule, subject, day) row");
 });
 
 /* ---------- budget ---------- */
@@ -305,6 +354,123 @@ test("camera-event HTTP: fired alert over the live handler sends and answers ale
     const replay = await postCameraEvent(port, HEADCOUNT_OVER, { "x-camera-token": ENV.WHATSAPP_VERIFY_TOKEN });
     assert.equal(JSON.parse(replay.body).alerted, false);
     assert.equal(meta.calls.filter((c) => c.op === "sendTemplate").length, 1, "still exactly one send");
+  } finally { server.close(); }
+});
+
+/* ---------- OD-5: edge token + person events over HTTP ---------- */
+
+const EDGE_ENV = Object.assign({}, ENV, { EDGE_EVENT_TOKEN: "test-edge-token" });
+
+function fakeStoreWithPropertyName(seed) {
+  const s = fakeStore(seed);
+  s.getPropertyName = async (id) => (id === "prop1" ? "Sunrise PG" : null);
+  return s;
+}
+
+test("edge token: EDGE_EVENT_TOKEN set — verify token is no longer accepted, edge token is", async () => {
+  const { startServer } = serverMod;
+  const { server } = startServer(EDGE_ENV, 0, { store: fakeStore(), meta: fakeMeta() });
+  try {
+    await new Promise((r) => server.listen(0, r));
+    const port = server.address().port;
+    const wrong = await postCameraEvent(port, PERSON, { "x-camera-token": ENV.WHATSAPP_VERIFY_TOKEN });
+    assert.equal(wrong.status, 401, "the verify token must not open the edge door once a dedicated token exists");
+    const none = await postCameraEvent(port, PERSON, {});
+    assert.equal(none.status, 401);
+    const good = await postCameraEvent(port, PERSON, { "x-camera-token": EDGE_ENV.EDGE_EVENT_TOKEN });
+    assert.equal(good.status, 200);
+  } finally { server.close(); }
+});
+
+test("edge token: EDGE_EVENT_TOKEN unset — the verify token keeps working (fallback)", async () => {
+  const { startServer } = serverMod;
+  const envNoEdge = Object.assign({}, ENV); delete envNoEdge.EDGE_EVENT_TOKEN;
+  const { server } = startServer(envNoEdge, 0, { store: fakeStore(), meta: fakeMeta() });
+  try {
+    await new Promise((r) => server.listen(0, r));
+    const port = server.address().port;
+    const res = await postCameraEvent(port, UNMATCHED, { "x-camera-token": ENV.WHATSAPP_VERIFY_TOKEN });
+    assert.equal(res.status, 200, "the deployed service keeps working before its env is updated");
+  } finally { server.close(); }
+});
+
+test("person event HTTP: in-window fires exactly one send with the property named", async () => {
+  const { startServer } = serverMod;
+  const store = fakeStoreWithPropertyName();
+  const meta = fakeMeta();
+  // frozen inside the quiet window (the deps() pattern, at the HTTP surface)
+  const { server } = startServer(EDGE_ENV, 0, { store, meta, now: () => new Date("2026-12-02T23:30:00Z") });
+  try {
+    await new Promise((r) => server.listen(0, r));
+    const port = server.address().port;
+    const res = await postCameraEvent(port, PERSON, { "x-camera-token": EDGE_ENV.EDGE_EVENT_TOKEN });
+    assert.equal(res.status, 200);
+    const out = JSON.parse(res.body);
+    assert.equal(out.ok, true);
+    assert.equal(out.alerted, true);
+    assert.equal(meta.calls.length, 1);
+    assert.deepEqual(meta.calls[0].params[0],
+      "Person detected at the Sunrise PG entrance at 2026-12-02 23:30 UTC during quiet hours.");
+    assert.equal(store.logRows[0].subject, "unmatched-face");
+    // the snapshot path never leaves the box: it is not in the log payload
+    assert.equal(JSON.stringify(store.logRows[0].payload).includes("clip.jpg"), false);
+    // duplicate the same night — dedupe over HTTP
+    const replay = await postCameraEvent(port, PERSON, { "x-camera-token": EDGE_ENV.EDGE_EVENT_TOKEN });
+    assert.equal(JSON.parse(replay.body).alerted, false);
+    assert.equal(JSON.parse(replay.body).reason, "dedupe");
+  } finally { server.close(); }
+});
+
+test("person event HTTP: malformed person events answer 200 with a bad-event reason", async () => {
+  const { startServer } = serverMod;
+  const store = fakeStore();
+  const meta = fakeMeta();
+  const { server } = startServer(EDGE_ENV, 0, { store, meta });
+  try {
+    await new Promise((r) => server.listen(0, r));
+    const port = server.address().port;
+    const noZone = await postCameraEvent(port, { type: "person", propertyId: "prop1" }, { "x-camera-token": EDGE_ENV.EDGE_EVENT_TOKEN });
+    assert.equal(noZone.status, 200);
+    assert.equal(JSON.parse(noZone.body).reason, "bad-event");
+    const badTs = await postCameraEvent(port, { type: "person", propertyId: "prop1", zone: "entrance", timestamp: "not-a-time" }, { "x-camera-token": EDGE_ENV.EDGE_EVENT_TOKEN });
+    assert.equal(badTs.status, 200);
+    assert.equal(JSON.parse(badTs.body).reason, "bad-event");
+    assert.equal(meta.calls.length, 0, "no send for a malformed event");
+  } finally { server.close(); }
+});
+
+test("person event HTTP: out-of-window answers 200 with a reason and no send", async () => {
+  const { startServer } = serverMod;
+  const store = fakeStore();
+  const meta = fakeMeta();
+  // frozen now outside the quiet window (14:00 UTC)
+  const { server } = startServer(EDGE_ENV, 0, { store, meta, now: () => new Date("2026-12-02T14:00:00Z") });
+  try {
+    await new Promise((r) => server.listen(0, r));
+    const port = server.address().port;
+    const res = await postCameraEvent(port, PERSON, { "x-camera-token": EDGE_ENV.EDGE_EVENT_TOKEN });
+    assert.equal(res.status, 200);
+    const out = JSON.parse(res.body);
+    assert.equal(out.alerted, false);
+    assert.equal(out.reason, "outside-quiet-window");
+    assert.equal(meta.calls.length, 0);
+  } finally { server.close(); }
+});
+
+test("existing event types are unregressed under EDGE_EVENT_TOKEN auth", async () => {
+  const { startServer } = serverMod;
+  const store = fakeStore();
+  const meta = fakeMeta();
+  const { server } = startServer(EDGE_ENV, 0, { store, meta, now: () => new Date("2026-12-02T23:30:00Z") });
+  try {
+    await new Promise((r) => server.listen(0, r));
+    const port = server.address().port;
+    const res = await postCameraEvent(port, UNMATCHED, { "x-camera-token": EDGE_ENV.EDGE_EVENT_TOKEN });
+    assert.equal(res.status, 200);
+    assert.equal(JSON.parse(res.body).alerted, true, "unmatched-face still fires");
+    const hc = await postCameraEvent(port, { type: "headcount", propertyId: "prop1", count: 20 }, { "x-camera-token": EDGE_ENV.EDGE_EVENT_TOKEN });
+    assert.equal(JSON.parse(hc.body).alerted, true, "headcount still fires");
+    assert.equal(meta.calls.filter((c) => c.op === "sendTemplate").length, 2);
   } finally { server.close(); }
 });
 

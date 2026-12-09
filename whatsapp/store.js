@@ -212,6 +212,14 @@ function makeStore(env, fetchImpl) {
       return rows && rows[0] ? rows[0] : null;
     },
 
+    /* The property's display name for alert wording (OD-5). A missing
+       row returns null — the caller degrades to the generic phrase. */
+    async getPropertyName(propertyId) {
+      if (!propertyId) return null;
+      const rows = await select("properties", { id: "eq." + propertyId }, "name");
+      return rows && rows[0] ? rows[0].name : null;
+    },
+
     /* Alert rows already written for this rule today — the send-budget
        counter. */
     async countAlertsForDay(ruleId, day) {

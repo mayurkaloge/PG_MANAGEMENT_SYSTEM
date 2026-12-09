@@ -56,19 +56,28 @@ function evaluateCameraEvent(rule, event, now) {
   if (!rule) return { fired: false, reason: "no-rules" };
   if (!event || !event.type) return { fired: false, reason: "bad-event" };
 
-  if (event.type === "unmatched-face") {
+  /* OD-5: the edge box's person detection (Frigate entrance zone) rides
+     the same stranger-after-hours rule — same quiet window, same dedupe
+     subject — so the two sources share one rule and one daily alert. */
+  if (event.type === "unmatched-face" || event.type === "person") {
     if (!rule.stranger_after_hours_enabled) return { fired: false, reason: "rule-disabled" };
     if (!inQuietWindow(now, rule.quiet_start, rule.quiet_end)) {
       return { fired: false, reason: "outside-quiet-window" };
     }
+    const when = now.toISOString().slice(0, 16).replace("T", " ") + " UTC";
     return {
       fired: true,
       subject: "unmatched-face",
       template: "alert_to_owner",
-      params: [
-        "Unmatched face at the entrance during quiet hours",
-        "Time " + now.toISOString().slice(0, 16).replace("T", " ") + " UTC — no tenant matched. Please review the camera view.",
-      ],
+      params: event.type === "person"
+        ? [
+          "Person detected at the " + (event.propertyName || "PG") + " entrance at " + when + " during quiet hours.",
+          "No tenant matched. Please review the camera view.",
+        ]
+        : [
+          "Unmatched face at the entrance during quiet hours",
+          "Time " + when + " — no tenant matched. Please review the camera view.",
+        ],
     };
   }
 
