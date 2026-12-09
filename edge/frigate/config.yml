@@ -1,0 +1,93 @@
+# Frigate config — OD-5 Phase One entrance-camera pilot
+# =====================================================
+# Scope (the pilot's locked boundary): ONE camera, ONE zone (entrance),
+# ONE object type (person). No face recognition, no biometrics, no
+# identification of anyone — presence detection only. All media stays
+# on this box; the only outbound traffic is the JSON person event that
+# frigate-notify POSTs to the WhatsApp service's /camera-event endpoint.
+#
+# Mount: edge/docker-compose.yml binds this file read-only at
+# /config/config.yml. After any edit: `docker compose restart frigate`.
+#
+# The RTSP source arrives via environment substitution: compose sets
+# FRIGATE_RTSP_URL from edge/.env (RTSP_URL), and {FRIGATE_RTSP_URL}
+# below is Frigate's supported substitution syntax.
+
+mqtt:
+  # Frigate's native event push is MQTT (it has no built-in HTTP
+  # webhook). The broker runs in this compose stack; frigate-notify
+  # subscribes and does the HTTP forward.
+  enabled: true
+  host: mosquitto
+  port: 1883
+  # No auth: the broker is compose-internal only (no published ports).
+  # If you change that, set credentials here and in frigate-notify.
+  topic_prefix: frigate
+
+# CPU detector: fine for one 720p camera on a mini-PC. On an Intel box
+# you can switch to OpenVINO on the iGPU (see Frigate's detectors docs).
+detectors:
+  cpu0:
+    type: cpu
+    num_threads: 2
+
+# Person is the only thing we alert on. This is also Frigate's default
+# tracked object; stating it explicitly makes the privacy boundary
+# visible in the config itself.
+objects:
+  track:
+    - person
+
+cameras:
+  entrance:
+    enabled: true
+    friendly_name: Entrance
+    ffmpeg:
+      # Resolved from FRIGATE_RTSP_URL (compose <- edge/.env):
+      #   REAL CAMERA: rtsp://<user>:<pass>@<camera-ip>:554/<stream-path>
+      #   TEST RIG (no hardware): rtsp://mediamtx:8554/entrance
+      #   (docker-compose.yml's mediamtx service loops
+      #   sample/entrance-loop.mp4 as a fake camera)
+      inputs:
+        - path: "{FRIGATE_RTSP_URL}"
+          roles:
+            - detect
+    detect:
+      enabled: true
+      width: 1280
+      height: 720
+      fps: 5
+    # The zone the pilot alerts on. Coordinates are normalized (0..1)
+    # points tracing the entrance area of YOUR frame — draw it once in
+    # Frigate's UI (Settings -> Camera configuration -> Masks/Zones),
+    # then paste the polygon here. Zone presence is judged by the
+    # bottom-center of the person's bounding box.
+    zones:
+      entrance:
+        coordinates: 0,0.6,0.35,0.6,0.35,1,0,1
+    # Record nothing: the pilot's evidence trail is the alert_log row in
+    # PG Manager plus the snapshots below — not continuous video.
+    # Recordings also carry the highest privacy cost; leave this off
+    # unless the owner explicitly wants it.
+    record:
+      enabled: false
+    snapshots:
+      # Snapshot = one still per tracked object, kept ON THE BOX ONLY.
+      # Never uploaded, never sent to WhatsApp (the alert is text-only).
+      enabled: true
+      required_zones:
+        - entrance
+      quality: 70
+      retain:
+        default: 3 # days on the box, then auto-deleted
+        objects:
+          person: 3
+    review:
+      alerts:
+        # Only raise an alert review when a person enters the zone.
+        required_zones:
+          - entrance
+
+# No face recognition, no classification models, no LPR: phase one
+# deliberately ships none. `match_face` (consent-gated, in PG Manager)
+# is a phase-two candidate and out of scope here.
