@@ -8,9 +8,7 @@
 # Docs: https://frigate-notify.0x2142.com
 # Mount: edge/docker-compose.yml binds this read-only at /app/config.yml.
 # The compose file passes these environment variables (from edge/.env):
-#   FN_FRIGATE__SERVER        <- frigate:8971 (static in compose)
-#   FN_FRIGATE__USERNAME      <- FRIGATE_UI_USERNAME
-#   FN_FRIGATE__PASSWORD      <- FRIGATE_UI_PASSWORD
+#   FN_FRIGATE__SERVER        <- frigate:5000 (static in compose)
 #   FN_FRIGATE__MQTT__ENABLED / FN_FRIGATE__MQTT__SERVER (static in compose)
 #   FN_ALERTS__WEBHOOK__ENABLED / FN_ALERTS__WEBHOOK__SERVER (static in compose)
 #   FN_EDGE_EVENT_TOKEN       <- EDGE_EVENT_TOKEN (the x-camera-token value)
@@ -26,10 +24,9 @@ app:
   mode: events
 
 frigate:
-  # server / username / password arrive via FN_FRIGATE__* env (compose).
-  # Frigate 0.18 creates an admin user at first boot (password printed
-  # in `docker logs frigate`). Create a VIEWER user for the bridge and
-  # set FRIGATE_UI_USERNAME / FRIGATE_UI_PASSWORD in edge/.env.
+  # server arrives via FN_FRIGATE__SERVER env (compose) — Frigate's
+  # internal, unauthenticated API port (frigate:5000), so no UI
+  # credentials are configured for the bridge.
   mqtt:
     # Collect events via MQTT — same broker Frigate publishes to.
     # (Exactly one of mqtt/webapi may be enabled.)
@@ -47,9 +44,12 @@ alerts:
   zones:
     # Only the entrance zone may trigger a forward; anything outside a
     # zone is dropped.
+    # NOTE: the zone is named entrance_zone in Frigate (a zone may not
+    # share its camera's name) — the webhook template below still sends
+    # zone: "entrance", the payload field the service validates.
     unzoned: drop
     allow:
-      - entrance
+      - entrance_zone
   labels:
     # Person only — suppress every other label (the pilot's "suppress
     # all other event types" boundary).

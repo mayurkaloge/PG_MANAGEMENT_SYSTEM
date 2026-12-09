@@ -444,9 +444,18 @@ function makeApp(env, overrides) {
       let evt;
       try { evt = JSON.parse(raw.toString("utf8")); }
       catch (_) { res.writeHead(400, { "content-type": "text/plain" }); res.end("bad json"); return; }
-      const out = await handleCameraEvent(evt, deps);
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(out));
+      /* A thrown evaluation error (e.g. a Meta 401 during a failed send)
+         must not escape and terminate the process: answer 502 — the edge
+         box treats that as "retry later" — and keep serving. */
+      try {
+        const out = await handleCameraEvent(evt, deps);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(out));
+      } catch (err) {
+        (o.log || console.error)("handler error (route camera-event):", err.message);
+        res.writeHead(502, { "content-type": "text/plain" });
+        res.end("camera-event failed");
+      }
       return;
     }
 

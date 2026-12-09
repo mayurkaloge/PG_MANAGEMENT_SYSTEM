@@ -84,13 +84,17 @@ Run from `edge/`:
 3. **Start**: `docker compose up -d`. Expect first pull to take a few
    minutes (Frigate's image is ~1 GB).
 4. **Watch**: `docker compose logs -f frigate` — the first boot prints
-   the generated admin password. Log into `https://<box-ip>:8971`,
-   create a **viewer** user for frigate-notify, and put those
-   credentials in `.env` (`FRIGATE_UI_*`), then
-   `docker compose up -d frigate-notify` to apply.
+   the generated admin password. Log into `https://<box-ip>:8971` to
+   confirm the UI is up (the admin login is for you, not for
+   frigate-notify), then `docker compose up -d frigate-notify` to
+   apply. frigate-notify needs no UI credentials: it reads events over
+   MQTT and talks to Frigate's internal, unauthenticated API port on
+   the compose network (see edge/docker-compose.yml).
 5. **Draw the zone**: in Frigate's UI → Settings → Camera
-   configuration → Masks/Zones → adjust the `entrance` polygon to your
-   actual frame, then copy the coordinates back into
+   configuration → Masks/Zones → adjust the `entrance_zone` polygon to
+   your actual frame (the zone is named `entrance_zone`, not `entrance`
+   — a Frigate zone may not share its camera's name), then copy the
+   coordinates back into
    `edge/frigate/config.yml` (or edit via the UI, which writes the same
    config). Restart frigate after editing the file directly.
 
@@ -171,7 +175,7 @@ is read. This is the check the mini-PC dry run hinges on.
 ## Testing without hardware (the bundled rig)
 
 `edge/docker-compose.yml` includes a fourth service, `mediamtx`, which
-serves the bundled 10-second clip (`edge/sample/entrance-loop.mp4`) as
+serves the bundled 15-second clip (`edge/sample/entrance-loop.mp4`) as
 an endless RTSP stream at `rtsp://mediamtx:8554/entrance`. With
 `RTSP_URL` left at its test default, the full chain — Frigate
 detection → MQTT → frigate-notify → service → (inert until approved)

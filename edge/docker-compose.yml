@@ -18,7 +18,7 @@
 #     notify/config.yml         frigate-notify bridge config (Frigate -> HTTP)
 #     mosquitto/mosquitto.conf  MQTT broker config
 #     mediamtx.yml              looped test-clip RTSP server (no hardware)
-#     sample/entrance-loop.mp4  bundled 10s test clip for the fake stream
+#     sample/entrance-loop.mp4  bundled 15s test clip for the fake stream
 #     media/                    created at runtime — Frigate snapshots
 #
 # Services:
@@ -78,9 +78,8 @@ services:
       # Dynamic values go through frigate-notify's FN_ env config
       # (FN_ prefix + double-underscore nesting — its documented
       # mechanism); everything static lives in notify/config.yml.
-      - FN_FRIGATE__SERVER=frigate:8971
-      - FN_FRIGATE__USERNAME=${FRIGATE_UI_USERNAME}
-      - FN_FRIGATE__PASSWORD=${FRIGATE_UI_PASSWORD}
+      # Internal, unauthenticated API port — reachable only on the compose network (not published to the host). frigate-notify 0.5.4's login predates Frigate 0.18's new /api/login contract, so username/password auth against 8971 fails with 400; the internal port is the vendor-documented path for trusted Docker networks.
+      - FN_FRIGATE__SERVER=frigate:5000
       - FN_FRIGATE__MQTT__ENABLED=true
       - FN_FRIGATE__MQTT__SERVER=mosquitto
       - FN_ALERTS__WEBHOOK__ENABLED=true
@@ -90,12 +89,15 @@ services:
       - EDGE_PROPERTY_ID=${EDGE_PROPERTY_ID}
     volumes:
       - ./notify/config.yml:/app/config.yml:ro
+    # Linux hosts have no built-in host.docker.internal — map it to the host gateway so the .env default (http://host.docker.internal:8787) works on the mini-PC out of the box.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - frigate
       - mosquitto
 
   # ---- test rig: delete this service once the real camera is mounted ----
-  # A fake RTSP camera: mediamtx serves the bundled 10s clip on a loop
+  # A fake RTSP camera: mediamtx serves the bundled 15s clip on a loop
   # (runOnInit ffmpeg -streamLoop, see mediamtx.yml). Frigate reads it
   # exactly like a real camera feed, so detection, the MQTT path and the
   # /camera-event forward are all exercised with no hardware. While
