@@ -457,6 +457,26 @@ test("person event HTTP: out-of-window answers 200 with a reason and no send", a
   } finally { server.close(); }
 });
 
+test("camera-event HTTP: a throwing handler answers 502 instead of crashing", async () => {
+  const { startServer } = serverMod;
+  const store = fakeStore();
+  const meta = fakeMeta();
+  // a store failure (e.g. a Meta 401 mid-send surfaces the same way) escapes
+  // handleCameraEvent — the route must answer, not take the process down
+  store.getAlertRule = async () => { throw new Error("boom: meta 401"); };
+  const { server } = startServer(EDGE_ENV, 0, { store, meta, now: () => new Date("2026-12-02T23:30:00Z") });
+  try {
+    await new Promise((r) => server.listen(0, r));
+    const port = server.address().port;
+    const res = await postCameraEvent(port, PERSON, { "x-camera-token": EDGE_ENV.EDGE_EVENT_TOKEN });
+    assert.equal(res.status, 502);
+    assert.equal(res.body, "camera-event failed");
+    // the process survived: the same route still serves a bad-json 400
+    const bad = await postCameraEvent(port, "{not json", { "x-camera-token": EDGE_ENV.EDGE_EVENT_TOKEN });
+    assert.equal(bad.status, 400);
+  } finally { server.close(); }
+});
+
 test("existing event types are unregressed under EDGE_EVENT_TOKEN auth", async () => {
   const { startServer } = serverMod;
   const store = fakeStore();

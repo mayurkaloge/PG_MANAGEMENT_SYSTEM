@@ -1,6 +1,7 @@
 # Frigate config — OD-5 Phase One entrance-camera pilot
 # =====================================================
-# Scope (the pilot's locked boundary): ONE camera, ONE zone (entrance),
+# Scope (the pilot's locked boundary): ONE camera, ONE zone
+# (entrance_zone),
 # ONE object type (person). No face recognition, no biometrics, no
 # identification of anyone — presence detection only. All media stays
 # on this box; the only outbound traffic is the JSON person event that
@@ -63,7 +64,8 @@ cameras:
     # then paste the polygon here. Zone presence is judged by the
     # bottom-center of the person's bounding box.
     zones:
-      entrance:
+      # NOTE: a zone may NOT share its name with its camera (Frigate validation) — hence entrance_zone, not entrance.
+      entrance_zone:
         coordinates: 0,0.6,0.35,0.6,0.35,1,0,1
     # Record nothing: the pilot's evidence trail is the alert_log row in
     # PG Manager plus the snapshots below — not continuous video.
@@ -76,7 +78,7 @@ cameras:
       # Never uploaded, never sent to WhatsApp (the alert is text-only).
       enabled: true
       required_zones:
-        - entrance
+        - entrance_zone
       quality: 70
       retain:
         default: 3 # days on the box, then auto-deleted
@@ -86,7 +88,7 @@ cameras:
       alerts:
         # Only raise an alert review when a person enters the zone.
         required_zones:
-          - entrance
+          - entrance_zone
 
 # No face recognition, no classification models, no LPR: phase one
 # deliberately ships none. `match_face` (consent-gated, in PG Manager)
