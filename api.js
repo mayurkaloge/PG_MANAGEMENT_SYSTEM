@@ -265,6 +265,39 @@ async function saveSettingsRow(rec) {
   return mapRow(data[0]);
 }
 
+/* ---------- OD-5: camera alert rules (owner settings card) ---------- */
+/* alert_rules is deliberately NOT in COLLECTION_TABLE: it is not a list
+   collection, it is one row per property fetched and PATCHed on demand —
+   the same on-demand shape the camera-event collections use. RLS already
+   scopes reads/writes to staff of the property; the audit trigger on the
+   table records every change with the actor's identity. */
+async function fetchAlertRule(propertyId) {
+  const { data, error } = await sb().from("alert_rules").select("*")
+    .eq("property_id", propertyId).maybeSingle();
+  if (error) throw error;
+  return data ? mapRow(data) : null;
+}
+
+/* PATCH the rule row; creates it on first save (00010 defaults the rest:
+   flags false, quiet hours 22:00–06:00, threshold 0). Optimistic
+   concurrency via updated_at, same as updateRow. */
+async function saveAlertRule(propertyId, patch) {
+  const payload = toSnakeRow(stripServerFields(patch));
+  const existing = await fetchAlertRule(propertyId);
+  if (!existing) {
+    const { data, error } = await sb().from("alert_rules")
+      .insert(Object.assign({ property_id: propertyId }, payload)).select();
+    if (error) throw error;
+    return mapRow(data[0]);
+  }
+  let q = sb().from("alert_rules").update(payload).eq("id", existing.id);
+  if (existing.updatedAt) q = q.eq("updated_at", existing.updatedAt);
+  const { data, error } = await q.select();
+  if (error) throw error;
+  if (!data || !data.length) throw new ConflictError();
+  return mapRow(data[0]);
+}
+
 async function rpc(fn, args) {
   const { data, error } = await sb().rpc(fn, args);
   if (error) throw error;
@@ -354,6 +387,7 @@ const api = {
   ConflictError, AuthError, pgmConfig, pgmConfigured,
   getSession, signInPassword, signInOtp, verifyOtp, signOut, fetchProfile, cachedProfile, restoreProfile,
   fetchCollection, fetchAll, insertRow, updateRow, updateRowUnchecked, deleteRow, rpc, saveSettingsRow,
+  fetchAlertRule, saveAlertRule,
   photoUrl, matchFace, uploadFaceReference,
   startSync, stopSync, markSynced, onConnectionChange,
   classifyError, describeSaveError,

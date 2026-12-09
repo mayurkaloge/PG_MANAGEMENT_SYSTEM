@@ -1,0 +1,27 @@
+# mediamtx — the looped-clip fake RTSP camera (test rig only)
+# ==========================================================
+# Serves edge/sample/entrance-loop.mp4 as a continuous RTSP stream at
+# rtsp://mediamtx:8554/entrance so Frigate has a "camera" to detect
+# against with no hardware. Delete this service (and this file) once
+# the real camera is mounted.
+#
+# Docs: https://github.com/bluenviron/mediamtx
+
+# Narrow the server to just what the test rig needs: RTSP only, no
+# APIs, no other protocols.
+api: false
+metrics: false
+playback: false
+rtmp: no
+hls: no
+webrtc: no
+srt: no
+
+paths:
+  entrance:
+    # The stream is published by a command rather than a client: as
+    # soon as the path starts, mediamtx runs ffmpeg -stream_loop, which
+    # re-encodes the bundled clip into an endless RTSP feed.
+    runOnInit: ffmpeg -re -stream_loop -1 -i /sample/entrance-loop.mp4 -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p -g 25 -f rtsp rtsp://localhost:8554/entrance
+    runOnInitRestart: yes
+    source: publisher

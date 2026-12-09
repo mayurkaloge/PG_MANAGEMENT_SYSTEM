@@ -1191,6 +1191,50 @@ Views.settings = (root) => {
     '</div><div id="v1ImportReport" style="margin-top:8px"></div></div>'));
   wireV1ImportSection(wrap);
 
+  /* OD-5: camera alert rules for the entrance-camera pilot. The card is
+     inside the owner-only settings view (routes.js gates settings to the
+     owner); the write lands in alert_rules where the audit trigger
+     records it with this account's identity. */
+  const prop = db.properties[0];
+  const camCard = h('<div class="card"><h2>Camera alerts</h2>' +
+    '<p class="sub">Entrance-camera alerts (pilot). When a person is detected at the entrance during quiet hours, you get one WhatsApp message — the same person is not re-alerted the same day.</p>' +
+    '<div id="camAlertBody" class="sub">Loading…</div></div>');
+  wrap.appendChild(camCard);
+  const camBody = camCard.querySelector("#camAlertBody");
+  api.fetchAlertRule(prop ? prop.id : null).then((rule) => {
+    camBody.innerHTML = "";
+    const line = h('<div class="checkline"><input type="checkbox" id="camStranger">' +
+      '<label for="camStranger" style="margin:0">Alert on person detected after quiet hours</label></div>');
+    camBody.appendChild(line);
+    const times = h('<div class="field"><label>Quiet hours <small>from — to (alerts fire only inside this window)</small></label>' +
+      '<div style="display:flex;gap:8px;align-items:center">' +
+      '<input type="time" id="camQuietStart" style="max-width:130px">' +
+      '<span>—</span>' +
+      '<input type="time" id="camQuietEnd" style="max-width:130px">' +
+      '<button class="btn primary" id="camSave">Save</button>' +
+      '</div></div>');
+    camBody.appendChild(times);
+    const startIn = camBody.querySelector("#camQuietStart");
+    const endIn = camBody.querySelector("#camQuietEnd");
+    const toggle = camBody.querySelector("#camStranger");
+    toggle.checked = !!(rule && rule.strangerAfterHoursEnabled);
+    startIn.value = rule && rule.quietStart ? String(rule.quietStart).slice(0, 5) : "22:00";
+    endIn.value = rule && rule.quietEnd ? String(rule.quietEnd).slice(0, 5) : "06:00";
+    camBody.querySelector("#camSave").addEventListener("click", () => {
+      if (!prop) { toast("Add a property first."); return; }
+      camBody.querySelector("#camSave").disabled = true;
+      api.saveAlertRule(prop.id, {
+        strangerAfterHoursEnabled: toggle.checked,
+        quietStart: startIn.value,
+        quietEnd: endIn.value,
+      }).then(() => { toast("Camera alerts saved."); })
+        .catch((err) => saveError(err))
+        .finally(() => { camBody.querySelector("#camSave").disabled = false; });
+    });
+  }).catch((err) => {
+    camBody.textContent = "Could not load camera alert settings — " + (err && err.message ? err.message : "try again.");
+  });
+
 
   wrap.appendChild(h('<div class="card"><p class="mutetext">' + db.audit.length +
     " audit entries · every change is recorded on the server with the actor\u2019s account id.</p></div>"));

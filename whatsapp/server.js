@@ -39,6 +39,11 @@ function loadServerConfig(env) {
   return {
     appSecret: env.WHATSAPP_APP_SECRET,
     verifyToken: env.WHATSAPP_VERIFY_TOKEN,
+    /* OD-5: the edge box's own shared secret, read once at boot (the
+       alertCfg pattern). Falls back to the webhook's verify token when
+       unset so a deployed service keeps working before its env is
+       updated — the edge runbook makes setting it a required step. */
+    edgeToken: env.EDGE_EVENT_TOKEN || env.WHATSAPP_VERIFY_TOKEN,
   };
 }
 
@@ -251,17 +256,53 @@ async function handleMessage(parsed, deps) {
   }
 }
 
-/* Camera-event ingestion (OD-3 D4): the manager view posts compact
-   descriptors — an unmatched face or a headcount — never frames, never
-   identities. Gated by the same shared token as the webhook's verify
-   token (the camera view runs same-origin in the PWA). Evaluation is
-   inline here (the meter-photo case precedent) plus the digest tick
-   for time-based rules; single-process, no locks — acceptable at one
-   property, a documented limitation. Every outcome is a 200 with a
-   reason: a camera event can never 500 the service. */
+/* Camera-event ingestion (OD-3 D4, extended OD-5): the manager view and
+   the edge box post compact descriptors — an unmatched face, a headcount,
+   or a person detection — never frames, never identities. Gated by the
+   edge shared secret (EDGE_EVENT_TOKEN, falling back to the webhook's
+   verify token). Evaluation is inline here (the meter-photo case
+   precedent) plus the digest tick for time-based rules; single-process,
+   no locks — acceptable at one property, a documented limitation. Every
+   outcome is a 200 with a reason: a camera event can never 500 the
+   service. */
+
+/* ISO 8601 timestamp as sent by the edge box (Frigate event time). */
+function isIsoTimestamp(v) {
+  return typeof v === "string" && !Number.isNaN(new Date(v).getTime());
+}
+
 async function handleCameraEvent(body, deps) {
   const event = body && typeof body === "object" ? body : {};
-  const result = await alerts.ingestCameraEvent(deps, {
+
+  /* The OD-5 person event (Frigate entrance-zone detection). The widened
+     schema is validated here; snapshotPath is the path on the edge box —
+     accepted and dropped, never fetched, never sent. */
+  let personEvent = null;
+  if (event.type === "person") {
+    if (!event.propertyId || event.zone !== "entrance") {
+      return { ok: true, alerted: false, reason: "bad-event" };
+    }
+    if (event.timestamp != null && !isIsoTimestamp(event.timestamp)) {
+      return { ok: true, alerted: false, reason: "bad-event" };
+    }
+    /* The alert wording names the property; a failed lookup degrades to
+       the generic phrase rather than failing the event. */
+    let propertyName = null;
+    if (deps.store.getPropertyName) {
+      try { propertyName = await deps.store.getPropertyName(event.propertyId); }
+      catch (_) { propertyName = null; }
+    }
+    personEvent = {
+      type: "person",
+      propertyId: event.propertyId,
+      zone: event.zone,
+      timestamp: event.timestamp || null,
+      count: event.count,
+      propertyName: propertyName || null,
+    };
+  }
+
+  const result = await alerts.ingestCameraEvent(deps, personEvent || {
     type: event.type,
     propertyId: event.propertyId,
     count: event.count,
@@ -392,9 +433,10 @@ function makeApp(env, overrides) {
     catch (_) { res.writeHead(400, { "content-type": "text/plain" }); res.end("bad body"); return; }
 
     if (pathname === "/camera-event") {
-      /* The manager view's own token — not Meta's HMAC (this call does
+      /* The edge box's shared secret (EDGE_EVENT_TOKEN, falling back to
+         the verify token when unset) — not Meta's HMAC (this call does
          not come from Meta). A wrong token is a flat 401 before parsing. */
-      if (req.headers["x-camera-token"] !== serverCfg.verifyToken) {
+      if (req.headers["x-camera-token"] !== serverCfg.edgeToken) {
         res.writeHead(401, { "content-type": "text/plain" });
         res.end("unauthorized");
         return;
@@ -402,9 +444,18 @@ function makeApp(env, overrides) {
       let evt;
       try { evt = JSON.parse(raw.toString("utf8")); }
       catch (_) { res.writeHead(400, { "content-type": "text/plain" }); res.end("bad json"); return; }
-      const out = await handleCameraEvent(evt, deps);
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(out));
+      /* A thrown evaluation error (e.g. a Meta 401 during a failed send)
+         must not escape and terminate the process: answer 502 — the edge
+         box treats that as "retry later" — and keep serving. */
+      try {
+        const out = await handleCameraEvent(evt, deps);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(out));
+      } catch (err) {
+        (o.log || console.error)("handler error (route camera-event):", err.message);
+        res.writeHead(502, { "content-type": "text/plain" });
+        res.end("camera-event failed");
+      }
       return;
     }
 

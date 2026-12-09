@@ -1,0 +1,111 @@
+# Edge box — one camera, one zone, one rule
+#
+# PG Manager V2 · OD-5 Phase One (entrance-camera pilot).
+#
+# This compose stack runs entirely ON-PREMISES on the pilot mini-PC.
+# Video, snapshots and clips never leave this box: Frigate keeps all
+# media locally, and the ONLY thing that crosses to the internet is a
+# small JSON "person" event POSTed to the PG Manager WhatsApp service
+# (whatsapp/server.js POST /camera-event), which applies the alert
+# rule, quiet window, daily dedupe and send budget before messaging
+# the owner.
+#
+# Layout on the box:
+#   edge/
+#     docker-compose.yml        this file
+#     .env                      secrets + URLs (create from .env.example — REQUIRED)
+#     frigate/config.yml        Frigate config (one camera, entrance zone)
+#     notify/config.yml         frigate-notify bridge config (Frigate -> HTTP)
+#     mosquitto/mosquitto.conf  MQTT broker config
+#     mediamtx.yml              looped test-clip RTSP server (no hardware)
+#     sample/entrance-loop.mp4  bundled 15s test clip for the fake stream
+#     media/                    created at runtime — Frigate snapshots
+#
+# Services:
+#   frigate        the NVR: pulls the RTSP stream, detects persons in the
+#                  entrance zone, stores snapshots locally
+#   mosquitto      MQTT broker — Frigate's native event push is MQTT only;
+#                  frigate-notify subscribes here
+#   frigate-notify bridge: picks up entrance-zone person events and POSTs
+#                  the /camera-event payload (Frigate itself cannot POST
+#                  to an arbitrary HTTP webhook)
+#   mediamtx       optional test rig: serves the bundled looped clip as a
+#                  fake RTSP camera so the whole chain works with no
+#                  hardware. Remove this service when the real camera is
+#                  wired in.
+
+services:
+  frigate:
+    container_name: frigate
+    image: ghcr.io/blakeblackshear/frigate:0.18.4
+    restart: unless-stopped
+    stop_grace_period: 30s
+    shm_size: "256mb" # 1 camera at 720p; raise if you add cameras
+    environment:
+      # Frigate's config substitution syntax is {FRIGATE_RTSP_URL} (see
+      # edge/frigate/config.yml). Compose fills it from edge/.env.
+      - FRIGATE_RTSP_URL=${RTSP_URL}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./frigate/config.yml:/config/config.yml:ro
+      - ./media:/media/frigate
+      - type: tmpfs # recording segment cache in RAM; spares the SD/SSD
+        target: /tmp/cache
+        tmpfs:
+          size: 500000000
+    # Intel/AMD iGPU acceleration for decoding: uncomment and re-add `up -d`
+    # devices:
+    #   - /dev/dri/renderD128:/dev/dri/renderD128
+    ports:
+      - "8971:8971" # Frigate web UI / authenticated API
+      - "8554:8554" # RTSP (go2rtc restream)
+
+  mosquitto:
+    container_name: mosquitto
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    # No ports exposed to the host: Frigate and frigate-notify reach the
+    # broker over the compose-internal network only.
+
+  frigate-notify:
+    container_name: frigate-notify
+    image: ghcr.io/0x2142/frigate-notify:v0.5.4
+    restart: unless-stopped
+    environment:
+      - TZ=Etc/UTC
+      # Dynamic values go through frigate-notify's FN_ env config
+      # (FN_ prefix + double-underscore nesting — its documented
+      # mechanism); everything static lives in notify/config.yml.
+      # Internal, unauthenticated API port — reachable only on the compose network (not published to the host). frigate-notify 0.5.4's login predates Frigate 0.18's new /api/login contract, so username/password auth against 8971 fails with 400; the internal port is the vendor-documented path for trusted Docker networks.
+      - FN_FRIGATE__SERVER=frigate:5000
+      - FN_FRIGATE__MQTT__ENABLED=true
+      - FN_FRIGATE__MQTT__SERVER=mosquitto
+      - FN_ALERTS__WEBHOOK__ENABLED=true
+      - FN_ALERTS__WEBHOOK__SERVER=${WHATSAPP_SERVICE_URL}/camera-event
+      # Read by the webhook header/body templates in notify/config.yml.
+      - FN_EDGE_EVENT_TOKEN=${EDGE_EVENT_TOKEN}
+      - EDGE_PROPERTY_ID=${EDGE_PROPERTY_ID}
+    volumes:
+      - ./notify/config.yml:/app/config.yml:ro
+    # Linux hosts have no built-in host.docker.internal — map it to the host gateway so the .env default (http://host.docker.internal:8787) works on the mini-PC out of the box.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - frigate
+      - mosquitto
+
+  # ---- test rig: delete this service once the real camera is mounted ----
+  # A fake RTSP camera: mediamtx serves the bundled 15s clip on a loop
+  # (runOnInit ffmpeg -streamLoop, see mediamtx.yml). Frigate reads it
+  # exactly like a real camera feed, so detection, the MQTT path and the
+  # /camera-event forward are all exercised with no hardware. While
+  # testing, set RTSP_URL=rtsp://mediamtx:8554/entrance in edge/.env.
+  mediamtx:
+    container_name: mediamtx
+    image: bluenviron/mediamtx:1.22.1-ffmpeg
+    restart: unless-stopped
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+      - ./sample:/sample:ro

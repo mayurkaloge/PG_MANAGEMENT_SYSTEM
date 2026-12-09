@@ -88,3 +88,5 @@ Condition alerts (stranger after hours, occupancy over limit) deliver through
 the WhatsApp service and require both an enabled rule and an approved Meta
 template — see `docs/go-live.md` for the template wording and the go-live
 order. Rules ship disabled; the service is inert until you turn them on.
+For the OD-5 entrance-camera pilot (on-prem Frigate box forwarding person
+events to this service), see `docs/edge-runbook.md` and `edge/`.
