@@ -1,92 +1,97 @@
-# PG Manager — Phase 1 (Foundation)
+# PG Manager
 
-A mobile-first, installable PWA for running a PG (paying guest accommodation), hostel or co-living property. Built for owners: rent collected over UPI straight to the owner's account, meals, complaints, staff, P&L — and a **locked, append-only history** of every change so records come from what actually happens, not from what someone types in later.
+A mobile-first, installable PWA for running a PG (paying guest accommodation),
+hostel or co-living property. Owner, manager and tenant roles get separate,
+route-guarded dashboards over the same audited data: rent collected over UPI
+straight to the owner's account, numbered receipts, monthly meter readings with
+photo OCR, meals, complaints, staff, and P&L — every change appended to a
+**locked, append-only history** so records come from what actually happened,
+not from what someone types in later.
 
-**No backend, no build step.** Open `index.html` (or serve the folder with any static server) and it works. All data lives in your browser's localStorage; export/import a JSON backup from Settings.
+The app works offline: when the network drops, a snapshot of the signed-in
+role's data keeps the screens working and writes queue durably, replaying
+through the same commit path on reconnect.
 
-## Run it
+A Node.js WhatsApp Business service gives tenants a chat channel (balance,
+receipts, complaints, meter-photo intake by chat) and sends the owner a daily
+digest plus condition-based alerts. Camera attendance is consent-gated and
+human-confirmed: a tenant without consent is never matched and never blocks
+attendance, face data never enters backups or the audit trail, and revoking
+consent deletes the embedding and reference photo outright. The entrance-camera
+pilot (OD-5) forwards person-presence events from an on-premises Frigate box to
+WhatsApp — text-only alerts; snapshots never leave the edge machine.
 
-```bash
-# option 1: just open the file
-open index.html
+## Architecture
 
-# option 2: serve it (enables the service worker / offline install)
-python3 -m http.server 8080
-# then visit http://localhost:8080
+Four pieces, no build step anywhere in the app tier:
+
+| Piece | What it is | Where |
+|---|---|---|
+| **PWA** | Plain HTML/CSS/JS (ES2018+, zero dependencies beyond a vendored Supabase client); `manifest.json` + `sw.js` make it installable and offline-capable | Any static host |
+| **WhatsApp service** | Single dependency-free Node.js process (`whatsapp/server.js`, default port 8787): webhook signature gate → phone attribution → audited intent, plus `/camera-event` intake for the edge box and a 9am digest scheduler | Always-on host with public HTTPS |
+| **Supabase** | Postgres + Auth + Storage + PostgREST, with Row Level Security on every table; two private Storage buckets (`meter-photos`, `face-reference`) created by migrations | Supabase project |
+| **Edge stack (optional)** | Frigate + Mosquitto + frigate-notify (+ MediaMTX as a test camera) via Docker Compose on a mini-PC; forwards person-presence JSON to the service's `/camera-event` endpoint | On-property box |
+
+The schema, policies and functions are vanilla Postgres — the test suite runs
+them on a disposable Postgres 17 "digital twin" — so self-hosting Postgres is
+possible if Supabase ever stops fitting; Auth and Storage are the
+Supabase-specific pieces.
+
+## Repo layout
+
+```
+index.html, app.js, api.js, auth.js, store.js, offline.js, dashboards.js,
+routes.js, import.js, config.js, sw.js, manifest.json
+            The PWA itself: role dashboards, offline snapshots and write
+            queue, audited store, V1-import, runtime config.
+vision/     Camera attendance + headcount capture (on-device embedding).
+whatsapp/   The Node.js WhatsApp webhook service (no npm dependencies).
+supabase/   Migrations (schema, functions, RLS, storage, meter pipeline,
+            camera attendance), SQL test harness, README.
+edge/       Docker Compose stack for the entrance-camera pilot: Frigate,
+            Mosquitto, frigate-notify, MediaMTX test rig, sample clip.
+dev/        Stub server: a dependency-free stand-in for the Supabase surface,
+            with seeded data — the zero-config demo.
+test/       Node's built-in test runner suite + the dependency-free linter.
+e2e/        Headless Playwright suite against a disposable Postgres-17
+            digital twin (twin reset, gateway, three-persona specs, reports).
+docs/       setup.md, go-live.md (WhatsApp/Meta), edge-runbook.md (camera box).
 ```
 
-First run offers **Load demo data** (1 property, 3 rooms, 7 beds, 4 tenants, rent history, a pending waiver, complaints, staff, expenses) or **Start clean**. Demo data can also be loaded/erased from Settings at any time.
+## Run the demo
 
-## What's inside (Phase 1 scope)
+The fastest way to see the app with data is the stub server — a stand-in for
+the Supabase surface with seeded staff, a tenant, rent, complaints and meals:
 
-| Area | Where | What you can do |
-|---|---|---|
-| Today | Today tab | Daily owner digest: overdue rent, rent due soon, new/open complaints, unapproved waivers, pending verifications, move-ins/move-outs in last 24h, occupancy & collection stats |
-| Property | Property tab | Properties → rooms → beds; bed status (vacant / occupied / maintenance), per-bed rent |
-| Bookings | Bookings tab | Enquiries → contacted → confirmed → move-in (creates tenant + occupies bed), waitlist, close |
-| Tenants | Tenants tab | Tenant records with Aadhaar e-KYC and police verification status flags (Phase 1 placeholder — references noted, uploads in Phase 2), e-signed agreements, check-out |
-| Rent | Rent tab | Monthly rent per tenant (auto-generated from bed rent), UPI payment deep links (`upi://pay?...` to the owner's VPA), record payments → numbered digital receipts (printable), reminders-due filter, discount/waiver request → owner approval |
-| Electricity | Electricity tab | Manual monthly meter readings per room; units × rate, split equally across occupied beds |
-| Meals | Meals tab | Weekly food menu, per-meal plate counts for the kitchen, paid guest meal passes counter (income) |
-| Complaints | Complaints tab | Log with priority, open → in progress → resolved, threaded notes |
-| Staff | Staff tab | Staff list, daily attendance, monthly salary paid |
-| P & L | P & L tab | Monthly rent collected + pass income − expenses − salaries = profit/loss; expense log |
-| Tenant view | Tenant view tab | Read-only portal per tenant: balance + UPI pay button, receipts, today's meals, complaints, signed agreement |
-| History | History tab | The full locked log, filterable; every record also has its own History button |
-| Settings | Settings tab | PG name / owner UPI VPA, JSON export & import, demo data, clean start |
+```bash
+node dev/stub-server.js     # then visit http://localhost:8888
+# staff:   owner@pg.test / owner1234 · manager@pg.test / manager1234
+# tenant:  phone 9876500013, any 6-digit code
+```
 
-## Locked history — how it works
+Opening `index.html` directly, or serving the folder with
+`python3 -m http.server 8080`, runs the same PWA without a backend: it loads
+and shows a login screen explaining that the app is not configured yet — real
+data needs either the stub server or a Supabase project (see
+[docs/setup.md](docs/setup.md)).
 
-Every mutation (create, edit, delete, payment, approval, note) appends a snapshot entry to `db.audit` with a sequence number, timestamp, actor, entity, action and a human-readable summary. The app never edits or removes audit entries — an edit adds a new entry. Per-record history is shown from these entries; the History tab shows the whole log. Because the log is just data in your backup file, an export proves what was recorded and when.
+The stub is for dogfooding only, never production.
 
-## Tech notes
+## Testing
 
-- Plain HTML/CSS/JS (ES2018+, no framework, no dependencies), matching the owner's loan-planner PWA pattern.
-- `manifest.json` + `sw.js` (network-first with cache fallback) make it installable and offline-capable; the service worker only registers over http(s).
-- Currency INR (₹), English UI, mobile-first layout with light/dark theme toggle.
-- Single localStorage key `pgm-db-v1`; export/import moves the entire database including history.
+```bash
+npm run check        # dependency-free lint + node --test (171 tests)
+bash e2e/run.sh      # headless Playwright e2e against the disposable
+                     # Postgres-17 digital twin; writes e2e/report/report.md
+```
 
-## Roadmap
+`npm run check` needs nothing but Node. The e2e suite additionally needs
+Postgres 17 on port 5433 and a Playwright Chromium — see [e2e/README.md](e2e/README.md).
 
-Phase 1 (this repo) is the Foundation. Next per the approved proposal: Phase 2 Smart Verification (photo/AI-assisted Aadhaar & police verification), Phase 3 Vision AI (meter photo reading, gate evidence), Phase 4 Predictive Intelligence, Phase 5 Platform Expansion.
+## Setup and operations
 
-## Camera attendance (OD-3)
-
-The manager's camera view marks tenant attendance from a phone at the
-entrance. Three things it will never do: record video, stream frames off the
-device, or identify a stranger — unmatched faces are counted and timestamped,
-never identified.
-
-### Enrollment & consent
-
-Enrollment happens once per tenant, on the manager's phone, with the tenant
-present:
-
-1. Open the tenant's record → **Enroll face**. The camera captures one
-   reference photo.
-2. The consent screen shows a plain-language explanation (what is stored: one
-   reference photo and a 128-number face signature; what it is used for:
-   attendance matching only; how to undo it) and records the tenant's
-   agreement plus a free-text basis note (e.g. "verbal at move-in").
-3. The embedding is computed on-device and stored in
-   `tenant_face_profiles`; the photo goes to the private `face-reference`
-   bucket. Neither ever appears in backups, exports, or audit data.
-
-**Revocation** is a deletion, not a flag: revoking consent nulls the
-embedding, deletes the reference photo, and stops matching the same session.
-The tenant's attendance falls back to the manual mark.
-
-### Manual fallback
-
-A tenant without consent is never matched and never blocks attendance. The
-same camera view lists every tenant with today's state; anyone can be marked
-by tap (`method: manual`). The camera is an accelerator, never a gate.
-
-### Alerts
-
-Condition alerts (stranger after hours, occupancy over limit) deliver through
-the WhatsApp service and require both an enabled rule and an approved Meta
-template — see `docs/go-live.md` for the template wording and the go-live
-order. Rules ship disabled; the service is inert until you turn them on.
-For the OD-5 entrance-camera pilot (on-prem Frigate box forwarding person
-events to this service), see `docs/edge-runbook.md` and `edge/`.
+| Document | Covers |
+|---|---|
+| [docs/setup.md](docs/setup.md) | Bringing the app up on any machine: local demo, full Supabase stack, WhatsApp service configuration |
+| [docs/go-live.md](docs/go-live.md) | Taking the WhatsApp service live with Meta: templates, alert approval, webhook registration |
+| [docs/edge-runbook.md](docs/edge-runbook.md) | The entrance-camera edge box: Frigate config, wiring to `/camera-event`, safety boundary |
