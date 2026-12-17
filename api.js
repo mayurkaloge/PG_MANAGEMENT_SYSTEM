@@ -69,7 +69,11 @@ const COLLECTION_TABLE = {
   staff: "staff", attendance: "attendance", payrolls: "payrolls", expenses: "expenses",
   audit: "audit", settings: "settings",
   attendanceEvents: "attendance_events", headcountEvents: "headcount_events",
+  tenantDocuments: "tenant_documents",
 };
+/* Collections added by later migrations: a project that has not run the
+   migration yet loads them as empty instead of failing the whole boot. */
+const OPTIONAL_COLLECTIONS = new Set(["tenantDocuments"]);
 /* settings is a singleton row, not a list; it is loaded separately. */
 const BOOT_EXCLUDED = new Set(["attendanceEvents", "headcountEvents"]);
 const LIST_COLLECTIONS = Object.keys(COLLECTION_TABLE)
@@ -195,7 +199,10 @@ async function fetchCollection(collection) {
   let q = sb().from(table).select("*");
   if (collection === "audit") q = q.order("seq", { ascending: true });
   const { data, error } = await q;
-  if (error) throw error;
+  if (error) {
+    if (OPTIONAL_COLLECTIONS.has(collection) && /PGRST205|42P01|does not exist|schema cache/i.test(String(error.code || "") + " " + String(error.message || ""))) return [];
+    throw error;
+  }
   return mapRows(data || []);
 }
 
@@ -344,6 +351,29 @@ async function uploadFaceReference(tenantId, blob) {
   return path;
 }
 
+/* ---------- tenant profile documents (00012) ----------
+   Files live in the private tenant-docs bucket under {tenant_id}/; the row in
+   tenant_documents records kind, name and (server-stamped) uploader. */
+async function uploadTenantDoc(tenantId, blob, meta) {
+  const ext = (meta.mimeType === "application/pdf") ? "pdf" : (meta.mimeType === "image/png" ? "png" : "jpg");
+  const path = tenantId + "/" + meta.kind + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7) + "." + ext;
+  const { error } = await sb().storage.from("tenant-docs").upload(path, blob, { contentType: meta.mimeType, upsert: false });
+  if (error) throw error;
+  return insertRow("tenantDocuments", {
+    tenantId, kind: meta.kind, path, fileName: meta.fileName || "", mimeType: meta.mimeType,
+    sizeBytes: blob.size || 0, note: meta.note || "",
+  });
+}
+const _signed = {};
+async function docUrl(path) {
+  const hit = _signed[path];
+  if (hit && hit.until > Date.now()) return hit.url;
+  const { data, error } = await sb().storage.from("tenant-docs").createSignedUrl(path, 900);
+  if (error) throw error;
+  _signed[path] = { url: data.signedUrl, until: Date.now() + 800000 };
+  return data.signedUrl;
+}
+
 /* ---------- live sync (poll) ---------- */
 let _syncTimer = null;
 let _lastSnapshot = "";
@@ -388,7 +418,7 @@ const api = {
   getSession, signInPassword, signInOtp, verifyOtp, signOut, fetchProfile, cachedProfile, restoreProfile,
   fetchCollection, fetchAll, insertRow, updateRow, updateRowUnchecked, deleteRow, rpc, saveSettingsRow,
   fetchAlertRule, saveAlertRule,
-  photoUrl, matchFace, uploadFaceReference,
+  photoUrl, matchFace, uploadFaceReference, uploadTenantDoc, docUrl,
   startSync, stopSync, markSynced, onConnectionChange,
   classifyError, describeSaveError,
   /* test hook: drop the cached client so a test can inject a fresh stub */

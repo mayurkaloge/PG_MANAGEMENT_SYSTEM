@@ -97,6 +97,7 @@ function blankDB() {
        fetch, never by boot; frames and embeddings can never land here. */
     attendanceEvents: [],
     headcountEvents: [],
+    tenantDocuments: [],
   };
 }
 

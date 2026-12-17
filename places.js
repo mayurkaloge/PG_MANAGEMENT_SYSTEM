@@ -116,8 +116,72 @@ function initials(name) {
 }
 function avatar(t, size) {
   const s = size || 40;
-  if (t && t.photoUrl) return '<img class="avatar" style="width:' + s + "px;height:" + s + 'px" src="' + esc(t.photoUrl) + '" alt="">';
-  return '<span class="avatar" style="width:' + s + "px;height:" + s + "px;font-size:" + Math.round(s * 0.38) + 'px">' + esc(initials(t && t.name)) + "</span>";
+  const base = '<span class="avatar" style="width:' + s + "px;height:" + s + "px;font-size:" + Math.round(s * 0.38) + 'px"' +
+    (t && t.photoPath ? ' data-photo="' + esc(t.photoPath) + '"' : "") + ">" + esc(initials(t && t.name)) + "</span>";
+  if (t && t.photoPath) setTimeout(loadAvatars, 0);
+  return base;
+}
+/* Tenant photos live in a private bucket: swap initials for the photo via a
+   short-lived signed link, once the element is on the page. */
+function loadAvatars() {
+  document.querySelectorAll(".avatar[data-photo]").forEach((el) => {
+    const path = el.getAttribute("data-photo");
+    el.removeAttribute("data-photo");
+    if (!api.docUrl) return;
+    api.docUrl(path).then((url) => {
+      el.textContent = "";
+      el.style.backgroundImage = "url('" + url.replace(/'/g, "%27") + "')";
+      el.classList.add("hasphoto");
+    }).catch(() => { /* keep initials */ });
+  });
+}
+
+/* Shrink a photo before upload: phones make 4–12 MB images, 1600 px is
+   plenty for a document and keeps uploads fast on mobile data. */
+function shrinkImage(file, maxSide, quality) {
+  return new Promise((resolve) => {
+    if (!/^image\//.test(file.type) || file.type === "image/gif") { resolve(file); return; }
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, (maxSide || 1600) / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob((b) => resolve(b || file), "image/jpeg", quality || 0.82);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+}
+/* Open the phone camera or file picker; resolves with the chosen File. */
+function pickFile(accept, capture) {
+  return new Promise((resolve) => {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = accept;
+    if (capture) inp.setAttribute("capture", capture);
+    inp.style.display = "none";
+    inp.addEventListener("change", () => { resolve(inp.files && inp.files[0] || null); inp.remove(); });
+    document.body.appendChild(inp);
+    inp.click();
+  });
+}
+const DOC_KINDS = { photo: "Photo", aadhaar: "Aadhaar copy", police: "Police form", agreement: "Signed agreement", other: "Other" };
+async function uploadDoc(t, kind, file, note) {
+  if (!file) return null;
+  if (file.size > 10 * 1024 * 1024 && !/^image\//.test(file.type)) { toast("File is too big (over 10 MB)."); return null; }
+  if (!/^image\/|^application\/pdf$/.test(file.type)) { toast("Only photos or PDF files can be added."); return null; }
+  const blob = kind === "photo" ? await shrinkImage(file, 600, 0.85) : await shrinkImage(file, 1600, 0.82);
+  const mime = blob.type || file.type;
+  toast("Uploading…");
+  try {
+    const row = await api.uploadTenantDoc(t.id, blob, { kind, mimeType: mime, fileName: file.name || kind, note: note || "" });
+    if (!db.tenantDocuments) db.tenantDocuments = [];
+    db.tenantDocuments.push(row);
+    toast(DOC_KINDS[kind] + " saved.");
+    return row;
+  } catch (err) { handleSaveError(err); return null; }
 }
 
 /* Chips: [{ id, label, count }] → one row of big tap-able filters. */
@@ -635,6 +699,7 @@ function addTenantForm(opts) {
     { key: "phone", label: "Mobile number", type: "tel", required: true, placeholder: "10 digits" },
     { key: "joinedOn", label: "Moving in on", type: "date", value: todayISO(), required: true },
     { key: "notes", label: "Notes (optional)", type: "textarea" },
+    { key: "consent", type: "check", required: true, label: "Tenant agrees that their details and ID documents are kept for this stay" },
   ];
   const initial = { propId, bedId: opts.bedId || "", name: b ? b.name : "", phone: b ? b.phone : "" };
   const box = openForm(b ? "Add " + b.name + " as tenant" : "Add tenant", fields, initial, (v) => {
@@ -642,19 +707,22 @@ function addTenantForm(opts) {
     if (phone.length !== 10) { toast("Mobile number must be 10 digits."); return; }
     const bed = byId("beds", v.bedId);
     if (!bed || bedState(bed) !== "empty") { toast("That bed is no longer empty — pick another."); return; }
+    if (!v.consent) { toast("Tick the consent box — the tenant must agree first."); return; }
     const t = {
       id: uid("ten"), name: v.name.trim(), phone, bedId: v.bedId, joinedOn: v.joinedOn, notes: v.notes || (b ? "Added from booking" : ""),
       status: "active", aadhaarStatus: "pending", policeStatus: "pending", aadhaarRef: "", policeRef: "",
+      consentAt: nowISO(),
     };
+    let savedId = null;
     const steps = [
-      { label: "Tenant created", run: () => save("tenants", t, "create", "Tenant added: " + t.name + " · " + bedName(bed)) },
+      { label: "Tenant created", run: () => save("tenants", t, "create", "Tenant added: " + t.name + " · " + bedName(bed)).then((row) => { if (row && row.id) savedId = row.id; }) },
       { label: "Bed " + bed.label + " occupied", run: () => save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + t.name) },
     ];
     if (b) steps.push({ label: "Booking marked moved-in", run: () => save("bookings", Object.assign({}, b, { status: "moved-in" }), "update", "Booking converted to tenant: " + b.name) });
     runFlow("Add " + t.name, steps, () => {
       closeModal();
       toast(t.name + " added to " + bedName(bed) + ". Next: check Aadhaar.");
-      location.hash = "#/tenants/" + t.id;
+      location.hash = "#/tenants/" + (savedId || t.id);
       render();
     });
   }, "Add tenant");
@@ -735,6 +803,7 @@ function tenantProfile(root, id) {
   const t = byId("tenants", id);
   if (!t) { root.appendChild(h('<div class="card"><div class="empty">Tenant not found. <a href="#/tenants">Back to tenants</a></div></div>')); return; }
   const pl = tenantPlace(t);
+  const owner = isOwner();
   const wrap = h("<div></div>");
   wrap.appendChild(crumbs([["Tenants", "#/tenants"], [t.name]]));
   const mk = thisMonth();
@@ -742,27 +811,124 @@ function tenantProfile(root, id) {
   const due = r ? Number(r.due) : (pl.bed ? bedRent(pl.bed) : 0);
   const paid = r ? Number(r.paidAmount) || 0 : 0;
   const ag = db.agreements.filter((a) => a.tenantId === t.id).slice(-1)[0];
-  const card = h('<div class="card profile">' +
-    '<div class="phead">' + avatar(t, 72) + '<div class="grow"><h2>' + esc(t.name) + "</h2>" +
+  const docs = (db.tenantDocuments || []).filter((d) => d.tenantId === t.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const hasDoc = (k) => docs.some((d) => d.kind === k);
+  const btn = (label, fn, cls) => { const b = h('<button class="btn ' + (cls || "") + '">' + label + "</button>"); b.addEventListener("click", fn); return b; };
+
+  /* --- header: photo, name, phone --- */
+  const head = h('<div class="card profile"><div class="phead">' +
+    '<button type="button" class="photobtn" aria-label="' + (t.photoPath ? "Change photo" : "Add photo") + '">' + avatar(t, 84) +
+    '<span class="cam" aria-hidden="true">📷</span></button>' +
+    '<div class="grow"><h2>' + esc(t.name) + "</h2>" +
     '<div class="d">' + (t.status === "active" ? pill("Staying now", "good") : pill("Moved out", "mute")) + "</div>" +
-    '<div class="d"><a href="tel:' + esc(t.phone) + '">📞 ' + esc(t.phone || "—") + "</a></div></div></div>" +
-    '<div class="kv">' +
-    "<div><span>PG</span><b>" + (pl.prop ? '<a href="#/properties/' + esc(pl.prop.id) + '">' + esc(pl.prop.name) + "</a>" : "—") + "</b></div>" +
-    "<div><span>Room / bed</span><b>" + (pl.room ? '<a href="#/properties/' + esc(pl.prop.id) + "/" + esc(pl.room.id) + '">' + esc(pl.room.name) + " · Bed " + esc(pl.bed.label) + "</a>" : "—") + "</b></div>" +
-    "<div><span>Staying since</span><b>" + fmtDate(t.joinedOn) + "</b></div>" +
+    '<div class="d"><a href="tel:' + esc(t.phone) + '">📞 ' + esc(t.phone || "—") + "</a>" +
+    (t.phone ? ' · <a href="https://wa.me/91' + esc(String(t.phone).replace(/\D/g, "").slice(-10)) + '" target="_blank" rel="noopener">WhatsApp</a>' : "") + "</div>" +
+    (pl.bed ? '<div class="d"><a href="#/properties/' + esc(pl.prop.id) + "/" + esc(pl.room.id) + '">' + esc(bedName(pl.bed)) + "</a></div>" : "") +
+    "</div></div></div>");
+  head.querySelector(".photobtn").addEventListener("click", async () => {
+    const f = await pickFile("image/*", "user");
+    const row = await uploadDoc(t, "photo", f);
+    if (row) { save("tenants", Object.assign({}, t, { photoPath: row.path }), "update", "Photo updated: " + t.name); render(); }
+  });
+  wrap.appendChild(head);
+
+  /* --- what still needs doing: one clear list, each with its button --- */
+  const todo = [];
+  if (!t.photoPath) todo.push(["Add a photo", () => head.querySelector(".photobtn").click()]);
+  if (!hasDoc("aadhaar")) todo.push(["Add Aadhaar copy", () => addDocFlow(t, "aadhaar")]);
+  if (t.aadhaarStatus !== "verified") todo.push([owner ? "Check Aadhaar" : "Send Aadhaar to owner for checking", () => verifyForm(t, () => render())]);
+  if (t.policeStatus !== "verified") todo.push(["Police verification", () => verifyForm(t, () => render())]);
+  if (!ag) todo.push(["Make agreement", () => agreementForm(t, ag, () => render())]);
+  if (t.status === "active" && todo.length) {
+    const tc = h('<div class="card todo"><h3>Still to do (' + todo.length + ")</h3></div>");
+    todo.forEach(([label, fn]) => { const b = btn(label + " ›", fn, "todo-btn"); tc.appendChild(b); });
+    wrap.appendChild(tc);
+  }
+
+  /* --- money + checks --- */
+  const checks = h('<div class="card"><h3>Rent and checks</h3><div class="kv">' +
     "<div><span>Rent " + esc(fmtMonth(mk)) + "</span><b class=\"" + (paid >= due ? "goodtext" : "badtext") + '">' + (paid >= due ? "Paid " + fmtINR(paid) : "Not paid · " + fmtINR(due - paid) + " due") + ' · <a href="#/rent">open rent</a></b></div>' +
-    "<div><span>Aadhaar</span><b>" + verifPill(t.aadhaarStatus) + (t.aadhaarRef ? " " + esc(t.aadhaarRef) : "") + "</b></div>" +
-    "<div><span>Police verification</span><b>" + verifPill(t.policeStatus) + (t.policeRef ? " " + esc(t.policeRef) : "") + "</b></div>" +
-    "<div><span>Agreement</span><b>" + (ag ? pill("Signed", "good") : pill("Not signed", "warn")) + "</b></div>" +
+    "<div><span>Aadhaar</span><b>" + verifPill(t.aadhaarStatus) + (t.aadhaarLast4 ? " ending " + esc(t.aadhaarLast4) : "") + (t.aadhaarCheckedAt ? '<br><small class="mutetext">decided ' + esc(fmtDateTime(t.aadhaarCheckedAt)) + "</small>" : "") + "</b></div>" +
+    "<div><span>Police verification</span><b>" + verifPill(t.policeStatus) + (t.policeRef ? " · " + esc(t.policeRef) : "") + (t.policeCheckedAt ? '<br><small class="mutetext">decided ' + esc(fmtDateTime(t.policeCheckedAt)) + "</small>" : "") + "</b></div>" +
+    "<div><span>Agreement</span><b>" + (ag ? pill("Made", "good") : pill("Not made", "warn")) + (hasDoc("agreement") ? " " + pill("Signed copy saved", "good") : "") + "</b></div>" +
+    "<div><span>Consent</span><b>" + (t.consentAt ? pill("Given " + fmtDate(String(t.consentAt).slice(0, 10)), "good") : pill("Not recorded", "warn")) + "</b></div>" +
+    '</div><div class="actions"></div></div>');
+  const ca = checks.querySelector(".actions");
+  ca.appendChild(btn("Verification", () => verifyForm(t, () => render())));
+  ca.appendChild(btn(ag ? "View agreement" : "Make agreement", () => agreementForm(t, ag, () => render())));
+  if (!t.consentAt) ca.appendChild(btn("Record consent", () => {
+    save("tenants", Object.assign({}, t, { consentAt: nowISO() }), "update", "Consent recorded: " + t.name); render();
+  }));
+  wrap.appendChild(checks);
+
+  /* --- personal details --- */
+  const g = { m: "Male", f: "Female", o: "Other" }[t.gender] || "";
+  const det = h('<div class="card"><h3>Details</h3><div class="kv">' +
+    "<div><span>Staying since</span><b>" + fmtDate(t.joinedOn) + "</b></div>" +
+    "<div><span>Date of birth</span><b>" + (t.dob ? fmtDate(t.dob) : "—") + (g ? " · " + g : "") + "</b></div>" +
+    "<div><span>Email</span><b>" + (t.email ? '<a href="mailto:' + esc(t.email) + '">' + esc(t.email) + "</a>" : "—") + "</b></div>" +
+    "<div><span>Work / college</span><b>" + esc(t.workOrCollege || "—") + "</b></div>" +
+    "<div><span>Home address</span><b>" + esc(t.homeAddress || "—") + "</b></div>" +
+    "<div><span>Emergency contact</span><b>" + (t.emergencyName || t.emergencyPhone ? esc(t.emergencyName || "") + (t.emergencyPhone ? ' · <a href="tel:' + esc(t.emergencyPhone) + '">' + esc(t.emergencyPhone) + "</a>" : "") : "—") + "</b></div>" +
     (t.notes ? "<div><span>Notes</span><b>" + esc(t.notes) + "</b></div>" : "") +
     '</div><div class="actions"></div></div>');
-  const acts = card.querySelector(".actions");
-  const btn = (label, fn, cls) => { const b = h('<button class="btn ' + (cls || "") + '">' + label + "</button>"); b.addEventListener("click", fn); acts.appendChild(b); };
-  btn("Verification", () => verifyForm(t, () => render()), t.aadhaarStatus === "verified" && t.policeStatus === "verified" ? "" : "primary");
-  btn(ag ? "View agreement" : "Make agreement", () => agreementForm(t, ag, () => render()));
-  btn("Edit details", () => tenantForm(t, () => render()));
-  btn("History", () => showHistory("tenants", t.id));
-  if (t.status === "active") btn("Check out", () => checkOut(t, () => render()), "danger");
-  wrap.appendChild(card);
+  det.querySelector(".actions").appendChild(btn("Edit details", () => tenantForm(t, () => render())));
+  wrap.appendChild(det);
+
+  /* --- documents --- */
+  const dc = h('<div class="card"><div class="titlerow"><h3>Documents (' + docs.length + ')</h3></div><div class="doclist"></div><div class="actions"></div></div>');
+  const dl = dc.querySelector(".doclist");
+  if (!docs.length) dl.appendChild(h('<div class="mutetext" style="margin-bottom:8px">No documents yet. Add the Aadhaar copy, police form and signed agreement here.</div>'));
+  docs.forEach((d) => {
+    const isPdf = d.mimeType === "application/pdf";
+    const row = h('<button type="button" class="docrow"><span class="dico">' + (isPdf ? "📄" : "🖼️") + "</span>" +
+      '<span class="grow"><span class="t">' + esc(DOC_KINDS[d.kind] || d.kind) + "</span>" +
+      '<span class="d">' + esc(fmtDateTime(d.createdAt)) + (d.note ? " · " + esc(d.note) : "") + "</span></span>" +
+      '<span class="chev">›</span></button>');
+    row.addEventListener("click", () => openDoc(d));
+    dl.appendChild(row);
+  });
+  dc.querySelector(".actions").appendChild(btn("+ Add document", () => addDocFlow(t), "primary"));
+  wrap.appendChild(dc);
+
+  /* --- rarely used --- */
+  const more = h('<div class="actions" style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 2px 20px"></div>');
+  more.appendChild(btn("History", () => showHistory("tenants", t.id)));
+  if (t.status === "active") more.appendChild(btn("Check out", () => checkOut(t, () => render()), "danger"));
+  wrap.appendChild(more);
   root.appendChild(wrap);
+}
+
+/* Choose what kind of document, then camera or file. */
+function addDocFlow(t, presetKind) {
+  const box = h('<div><div class="mhead"><h2>Add document</h2><button type="button" class="iconbtn x" style="background:var(--brand-soft);color:var(--brand)">✕</button></div>' +
+    '<div class="field"><label>What is it?</label><select name="kind"></select></div>' +
+    '<div class="field"><label>Note (optional)</label><input name="note" placeholder="e.g. front side"></div>' +
+    '<div class="bigchoices"><button type="button" class="btn primary big cam">📷 Take photo</button>' +
+    '<button type="button" class="btn big file">📁 Choose photo or PDF</button></div></div>');
+  const sel = box.querySelector("select");
+  ["aadhaar", "police", "agreement", "other"].forEach((k) => sel.appendChild(h('<option value="' + k + '">' + DOC_KINDS[k] + "</option>")));
+  if (presetKind) sel.value = presetKind;
+  box.querySelector(".x").addEventListener("click", closeModal);
+  const go = async (capture) => {
+    const f = await pickFile(capture ? "image/*" : "image/*,application/pdf", capture ? "environment" : null);
+    if (!f) return;
+    closeModal();
+    const row = await uploadDoc(t, sel.value, f, box.querySelector('[name="note"]').value);
+    if (row) render();
+  };
+  box.querySelector(".cam").addEventListener("click", () => go(true));
+  box.querySelector(".file").addEventListener("click", () => go(false));
+  openModal(box);
+}
+
+/* View a document: photos inline, PDFs in a new tab (both via a short-lived link). */
+function openDoc(d) {
+  api.docUrl(d.path).then((url) => {
+    if (d.mimeType === "application/pdf") { window.open(url, "_blank", "noopener"); return; }
+    const body = h('<div><img class="docview" alt="' + esc(DOC_KINDS[d.kind] || "") + '"><p class="mutetext"></p></div>');
+    body.querySelector("img").src = url;
+    body.querySelector("p").textContent = "Added " + fmtDateTime(d.createdAt) + (d.note ? " · " + d.note : "");
+    infoModal(DOC_KINDS[d.kind] || "Document", body);
+  }).catch((err) => handleSaveError(err));
 }

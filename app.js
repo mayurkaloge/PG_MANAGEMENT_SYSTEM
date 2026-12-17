@@ -354,13 +354,28 @@ function moveInFromBooking(b) {
 function tenantForm(t, done) {
   const fields = [
     { key: "name", label: "Full name", required: true },
-    { key: "phone", label: "Phone", required: true },
+    { key: "phone", label: "Mobile number", type: "tel", required: true },
+    { key: "email", label: "Email (optional)", type: "email" },
+    { key: "dob", label: "Date of birth", type: "date" },
+    { key: "gender", label: "Gender", type: "select", options: [{ value: "", label: "—" }, { value: "m", label: "Male" }, { value: "f", label: "Female" }, { value: "o", label: "Other" }] },
+    { key: "workOrCollege", label: "Work place or college" },
+    { key: "homeAddress", label: "Home address", type: "textarea" },
+    { key: "emergencyName", label: "Emergency contact name" },
+    { key: "emergencyPhone", label: "Emergency contact mobile", type: "tel" },
+    { key: "aadhaarLast4", label: "Aadhaar — last 4 digits only", placeholder: "e.g. 1234" },
     { key: "notes", label: "Notes", type: "textarea" },
   ];
-  openForm("Edit tenant", fields, t, (v) => {
-    save("tenants", Object.assign({}, t, v), "update", "Tenant updated: " + v.name);
+  openForm("Edit details — " + t.name, fields, t, (v) => {
+    const phone = String(v.phone).replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+    if (phone.length !== 10) { toast("Mobile number must be 10 digits."); return; }
+    const ep = String(v.emergencyPhone || "").replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+    if (ep && ep.length !== 10) { toast("Emergency mobile must be 10 digits."); return; }
+    const last4 = String(v.aadhaarLast4 || "").replace(/\D/g, "");
+    if (last4 && last4.length !== 4) { toast("Type only the LAST 4 digits of Aadhaar, never the full number."); return; }
+    if (!v.dob) v.dob = null;
+    save("tenants", Object.assign({}, t, v, { phone, emergencyPhone: ep, aadhaarLast4: last4 }), "update", "Tenant details updated: " + v.name);
     closeModal(); done();
-  });
+  }, "Save details");
 }
 
 /* Verification: managers collect documents ("Documents collected");
