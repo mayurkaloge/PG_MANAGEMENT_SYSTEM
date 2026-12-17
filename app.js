@@ -332,7 +332,9 @@ function render() {
    were open. */
 function headerTitle(profile) {
   if (profile.role === "tenant") return db.settings.pgName;
-  return ROUTES.NAV_LABELS[currentTab] || "";
+  // the header is one row on a phone: short words there, full words on More
+  const SHORT = { report: "Report", money: "Money", bookings: "Enquiries", complaints: "Repairs" };
+  return SHORT[currentTab] || ROUTES.NAV_LABELS[currentTab] || "";
 }
 
 /* The Views registry itself is declared in dashboards.js, which loads first

@@ -75,13 +75,15 @@ function renderScopePicker() {
   if (!prof || prof.role === "tenant" || !db || db.properties.length < 2) return;
   if (pgScope && !scopeValid()) pgScope = "";
   const sel = h('<select id="pgScope" class="scopepick" aria-label="Show which PG"></select>');
-  sel.appendChild(h('<option value="">📍 All PGs (' + db.properties.length + ")</option>"));
+  sel.appendChild(h('<option value="">📍 All PGs</option>'));
   db.properties.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((p) =>
     sel.appendChild(h('<option value="' + esc(p.id) + '">📍 ' + esc(p.name) + "</option>")));
   sel.value = pgScope;
   sel.addEventListener("change", () => setScope(sel.value));
   const header = document.querySelector(".app-header");
-  header.insertBefore(sel, document.getElementById("tabs"));
+  // same row as the page title: saves a whole row on every screen
+  const row = header.querySelector(".row1");
+  row.insertBefore(sel, document.getElementById("pgTitle").nextSibling);
 }
 
 /* ---------- per-page memory: search text, filter, sort, open rows ---------- */

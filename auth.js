@@ -16,8 +16,11 @@ function signOutAndReload() {
 
 /* ---------- login screen ---------- */
 function renderLogin(root, notice) {
-  const wrap = h('<div class="login-wrap"><div class="login-card card">');
-  wrap.appendChild(h('<h2>Welcome back</h2><p class="sub">Sign in to ' + esc((db && db.settings.pgName) || "PG Manager") + ".</p>"));
+  const outer = h('<div class="login-wrap"><div class="login-card card"></div></div>');
+  const wrap = outer.querySelector(".login-card"); // everything goes inside the one card
+  wrap.appendChild(h('<div class="login-brand"><img src="logo.svg" alt="" width="64" height="64"><div><div class="lb-name">PG Manager</div>' +
+    '<div class="lb-tag">Rent, rooms and tenants in one place</div></div></div>'));
+  wrap.appendChild(h('<h2>Sign in</h2>'));
   if (notice) wrap.appendChild(h('<div class="login-notice">' + esc(notice) + "</div>"));
   if (!pgmConfigured()) {
     wrap.appendChild(h(
@@ -60,7 +63,7 @@ function renderLogin(root, notice) {
   wrap.appendChild(err);
   const signOutBar = h('<p class="mutetext" style="margin-top:10px">No account yet? Ask the PG owner to add you.</p>');
   wrap.appendChild(signOutBar);
-  root.appendChild(wrap);
+  root.appendChild(outer);
 
   let tenantPhone = "";
 

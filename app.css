@@ -600,3 +600,21 @@ body.has-bottomnav #tabs button { font-size: var(--fs-xs); }
 body.has-bottomnav #tabs button.active { color: var(--brand-strong); }
 .avatar { color: var(--brand-strong); }
 #userChip { font-size: var(--fs-sm); }
+/* header: title, PG picker, search and role on one row */
+.app-header .row1 { flex-wrap: nowrap; gap: 8px; }
+#pgTitle { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 19px; }
+.app-header .row1 .scopepick { flex: 0 1 auto; max-width: 46%; min-height: 36px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 380px) { #userChip { display: none; } }
+/* sign-in: who this is, before anything else */
+.login-brand { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+.login-brand img { border-radius: 15px; flex: none; }
+.lb-name { font: 700 22px "Outfit", "Inter", sans-serif; color: var(--ink); }
+.lb-tag { color: var(--mute); font-size: var(--fs-sm); }
+.app-header .row1 .scopepick { max-width: 52%; }
+.login-wrap { max-width: 420px; margin: 24px auto; }
+.login-card { padding: 22px 18px; }
+.login-card h2 { margin: 0 0 12px; font-size: var(--fs-xl); }
+.login-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-md); }
+.login-tabs .btn { border: 0; background: none; box-shadow: none; color: var(--mute); }
+.login-tabs .btn.active { background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
+.login-pane .btn.primary, .login-card form .btn.primary { width: 100%; min-height: 48px; font-size: var(--fs-md); }
