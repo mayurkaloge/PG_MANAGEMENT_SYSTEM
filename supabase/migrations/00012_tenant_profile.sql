@@ -149,3 +149,49 @@ drop policy if exists tenant_docs_delete_owner on storage.objects;
 create policy tenant_docs_delete_owner on storage.objects
   for delete using (bucket_id = 'tenant-docs' and public.is_owner());
 -- no update policy: files are never overwritten in place
+
+-- ---------------------------------------------------------------------------
+-- Aadhaar Secure QR scans: the raw QR text, so the OWNER's device can re-check
+-- UIDAI's signature itself before marking verified (a manager's device saying
+-- "genuine" is not trusted on its own). The Secure QR holds no full Aadhaar
+-- number (only the last 4 digits inside the reference id). Kept out of the
+-- boot load; fetched only when someone opens the check.
+-- ---------------------------------------------------------------------------
+create table if not exists public.tenant_aadhaar_qr (
+  tenant_id uuid primary key references public.tenants(id) on delete cascade,
+  payload text not null check (payload ~ '^[0-9]+$' and length(payload) between 100 and 20000),
+  reference_id text not null default '',
+  scanned_by uuid default auth.uid() references auth.users(id),
+  scanned_at timestamptz not null default now()
+);
+alter table public.tenant_aadhaar_qr enable row level security;
+
+drop policy if exists tenant_aadhaar_qr_select on public.tenant_aadhaar_qr;
+create policy tenant_aadhaar_qr_select on public.tenant_aadhaar_qr
+  for select using (is_owner() or manages_tenant(tenant_id));
+drop policy if exists tenant_aadhaar_qr_insert on public.tenant_aadhaar_qr;
+create policy tenant_aadhaar_qr_insert on public.tenant_aadhaar_qr
+  for insert with check (is_owner() or manages_tenant(tenant_id));
+drop policy if exists tenant_aadhaar_qr_update on public.tenant_aadhaar_qr;
+create policy tenant_aadhaar_qr_update on public.tenant_aadhaar_qr
+  for update using (is_owner() or manages_tenant(tenant_id))
+  with check (is_owner() or manages_tenant(tenant_id));
+drop policy if exists tenant_aadhaar_qr_delete_owner on public.tenant_aadhaar_qr;
+create policy tenant_aadhaar_qr_delete_owner on public.tenant_aadhaar_qr
+  for delete using (is_owner());
+
+create or replace function public.stamp_aadhaar_qr()
+returns trigger
+language plpgsql as $$
+begin
+  if not public.is_backend() then
+    new.scanned_by := auth.uid();
+  end if;
+  new.scanned_at := now();
+  return new;
+end;
+$$;
+drop trigger if exists stamp_aadhaar_qr on public.tenant_aadhaar_qr;
+create trigger stamp_aadhaar_qr
+  before insert or update on public.tenant_aadhaar_qr
+  for each row execute function public.stamp_aadhaar_qr();

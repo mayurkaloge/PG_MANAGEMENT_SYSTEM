@@ -364,6 +364,17 @@ async function uploadTenantDoc(tenantId, blob, meta) {
     sizeBytes: blob.size || 0, note: meta.note || "",
   });
 }
+/* Aadhaar Secure QR scan text, one row per tenant, fetched on demand. */
+async function saveAadhaarQr(tenantId, payload, referenceId) {
+  const { error } = await sb().from("tenant_aadhaar_qr")
+    .upsert({ tenant_id: tenantId, payload, reference_id: referenceId || "" }, { onConflict: "tenant_id" });
+  if (error) throw error;
+}
+async function fetchAadhaarQr(tenantId) {
+  const { data, error } = await sb().from("tenant_aadhaar_qr").select("payload, reference_id, scanned_by, scanned_at").eq("tenant_id", tenantId).maybeSingle();
+  if (error) throw error;
+  return data ? mapRow(data) : null;
+}
 const _signed = {};
 async function docUrl(path) {
   const hit = _signed[path];
@@ -418,7 +429,7 @@ const api = {
   getSession, signInPassword, signInOtp, verifyOtp, signOut, fetchProfile, cachedProfile, restoreProfile,
   fetchCollection, fetchAll, insertRow, updateRow, updateRowUnchecked, deleteRow, rpc, saveSettingsRow,
   fetchAlertRule, saveAlertRule,
-  photoUrl, matchFace, uploadFaceReference, uploadTenantDoc, docUrl,
+  photoUrl, matchFace, uploadFaceReference, uploadTenantDoc, docUrl, saveAadhaarQr, fetchAadhaarQr,
   startSync, stopSync, markSynced, onConnectionChange,
   classifyError, describeSaveError,
   /* test hook: drop the cached client so a test can inject a fresh stub */

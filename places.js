@@ -836,7 +836,7 @@ function tenantProfile(root, id) {
   const todo = [];
   if (!t.photoPath) todo.push(["Add a photo", () => head.querySelector(".photobtn").click()]);
   if (!hasDoc("aadhaar")) todo.push(["Add Aadhaar copy", () => addDocFlow(t, "aadhaar")]);
-  if (t.aadhaarStatus !== "verified") todo.push([owner ? "Check Aadhaar" : "Send Aadhaar to owner for checking", () => verifyForm(t, () => render())]);
+  if (t.aadhaarStatus !== "verified") todo.push([owner ? "Check Aadhaar (scan QR)" : "Scan Aadhaar QR for the owner", () => aadhaarCheckFlow(t)]);
   if (t.policeStatus !== "verified") todo.push(["Police verification", () => verifyForm(t, () => render())]);
   if (!ag) todo.push(["Make agreement", () => agreementForm(t, ag, () => render())]);
   if (t.status === "active" && todo.length) {
@@ -854,6 +854,7 @@ function tenantProfile(root, id) {
     "<div><span>Consent</span><b>" + (t.consentAt ? pill("Given " + fmtDate(String(t.consentAt).slice(0, 10)), "good") : pill("Not recorded", "warn")) + "</b></div>" +
     '</div><div class="actions"></div></div>');
   const ca = checks.querySelector(".actions");
+  ca.appendChild(btn("📷 Check Aadhaar QR", () => aadhaarCheckFlow(t), t.aadhaarStatus === "verified" ? "" : "primary"));
   ca.appendChild(btn("Verification", () => verifyForm(t, () => render())));
   ca.appendChild(btn(ag ? "View agreement" : "Make agreement", () => agreementForm(t, ag, () => render())));
   if (!t.consentAt) ca.appendChild(btn("Record consent", () => {
@@ -931,4 +932,155 @@ function openDoc(d) {
     body.querySelector("p").textContent = "Added " + fmtDateTime(d.createdAt) + (d.note ? " · " + d.note : "");
     infoModal(DOC_KINDS[d.kind] || "Document", body);
   }).catch((err) => handleSaveError(err));
+}
+
+/* =========================================================
+   Aadhaar check: scan the Secure QR → UIDAI signature, details, card photo.
+   Manager: saves the scan and marks "Documents collected"; the owner's
+   device re-checks the saved scan itself before "Mark verified".
+   ========================================================= */
+function aadhaarCheckFlow(t) {
+  const box = h('<div class="aqr"><div class="mhead"><h2>Check Aadhaar — ' + esc(t.name) + '</h2><button type="button" class="iconbtn x" style="background:var(--brand-soft);color:var(--brand)">✕</button></div><div class="aqr-body"></div></div>');
+  const body = box.querySelector(".aqr-body");
+  let stream = null;
+  let timer = null;
+  const stop = () => {
+    if (timer) { clearInterval(timer); timer = null; }
+    if (stream) { stream.getTracks().forEach((tr) => tr.stop()); stream = null; }
+  };
+  const close = () => { stop(); closeModal(); };
+  box.querySelector(".x").addEventListener("click", close);
+  // stop the camera however the modal goes away
+  const watch = setInterval(() => { if (!document.body.contains(box)) { stop(); clearInterval(watch); } }, 500);
+
+  function startScreen() {
+    stop();
+    body.innerHTML = "";
+    body.appendChild(h('<p class="sub">Point the camera at the big QR code on the Aadhaar card (or on the e-Aadhaar printout / mAadhaar app). Hold steady, fill the box.</p>'));
+    const frame = h('<div class="cam-frame aqr-frame"><video playsinline muted></video><div class="aqr-target"></div><div class="cam-idle">Starting camera…</div></div>');
+    body.appendChild(frame);
+    const status = h('<p class="mutetext aqr-status">Looking for the QR…</p>');
+    body.appendChild(status);
+    const alt = h('<div class="bigchoices"><button type="button" class="btn big">🖼️ Use a photo or screenshot instead</button></div>');
+    body.appendChild(alt);
+    body.appendChild(h('<p class="mutetext">For an e-Aadhaar PDF: open it, take a screenshot of the QR, then choose that screenshot here.</p>'));
+    alt.querySelector("button").addEventListener("click", async () => {
+      const f = await pickFile("image/*", null);
+      if (!f) return;
+      status.textContent = "Reading the QR from the picture…";
+      try {
+        const text = await PGM_AADHAAR.decodeFromFile(f);
+        if (!text) { status.textContent = "No QR found in that picture. Try a sharper, closer photo of just the QR."; return; }
+        handlePayload(text, true);
+      } catch (err) { status.textContent = err.message; }
+    });
+    const video = frame.querySelector("video");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      frame.querySelector(".cam-idle").textContent = "Camera not available here — use a photo instead.";
+      status.textContent = "";
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+      .then((s) => {
+        stream = s;
+        video.srcObject = s;
+        video.play();
+        frame.classList.add("live");
+        const c = document.createElement("canvas");
+        let busy = false;
+        timer = setInterval(async () => {
+          if (busy || !video.videoWidth) return;
+          busy = true;
+          try {
+            // read the centre square (where the guide box is) at full resolution
+            const side = Math.min(video.videoWidth, video.videoHeight);
+            c.width = side; c.height = side;
+            c.getContext("2d", { willReadFrequently: true }).drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, side, side);
+            const text = await PGM_AADHAAR.decodeFromCanvas(c);
+            if (text) { handlePayload(text, true); }
+          } catch (err) { status.textContent = err.message; }
+          busy = false;
+        }, 450);
+      })
+      .catch(() => { status.textContent = ""; frame.querySelector(".cam-idle").textContent = "Camera permission was refused — use a photo instead, or allow the camera in the browser settings."; });
+  }
+
+  async function handlePayload(text, fresh) {
+    stop();
+    body.innerHTML = '<p class="sub">Checking with UIDAI\'s signature…</p>';
+    let res;
+    try { res = await PGM_AADHAAR.check(text); }
+    catch (err) { showResult({ kind: "error", message: err.message }, null); return; }
+    showResult(res, fresh ? text : null);
+  }
+
+  function showResult(res, payloadToSave) {
+    body.innerHTML = "";
+    const owner = isOwner();
+    if (res.kind !== "genuine" && res.kind !== "notGenuine") {
+      body.appendChild(h('<div class="verdict warn"><b>Cannot check this card</b><span>' + esc(res.message || "") + "</span></div>"));
+      const again = h('<button class="btn primary big" style="width:100%">Scan again</button>');
+      again.addEventListener("click", startScreen);
+      body.appendChild(again);
+      return;
+    }
+    const ok = res.kind === "genuine";
+    const nameOk = PGM_AADHAAR.nameMatch(t.name, res.name);
+    body.appendChild(h(ok
+      ? '<div class="verdict good"><b>✓ Genuine Aadhaar</b><span>The QR is signed by UIDAI and was not changed.</span></div>'
+      : '<div class="verdict bad"><b>✗ Not genuine</b><span>This QR is not signed by UIDAI. It may be edited or fake. Do not accept it.</span></div>'));
+    const faces = h('<div class="faces"><figure><div class="fimg card"></div><figcaption>Photo on Aadhaar</figcaption></figure>' +
+      '<figure><div class="fimg live"></div><figcaption>Photo of tenant</figcaption></figure></div>');
+    if (res.photoUrl) faces.querySelector(".card").style.backgroundImage = "url('" + res.photoUrl + "')";
+    else faces.querySelector(".card").textContent = "no photo";
+    const live = faces.querySelector(".live");
+    if (t.photoPath) api.docUrl(t.photoPath).then((u) => { live.style.backgroundImage = "url('" + u.replace(/'/g, "%27") + "')"; }).catch(() => {});
+    else live.textContent = "add a photo on the profile";
+    body.appendChild(faces);
+    body.appendChild(h('<p class="ask">Is this the same person standing in front of you?</p>'));
+    const g = { M: "Male", F: "Female", T: "Transgender" }[res.gender] || res.gender || "—";
+    body.appendChild(h('<div class="kv">' +
+      "<div><span>Name on card</span><b>" + esc(res.name) + " " + (nameOk ? pill("matches", "good") : pill("different from " + t.name, "bad")) + "</b></div>" +
+      "<div><span>Date of birth</span><b>" + esc(res.dob || "—") + " · " + esc(g) + "</b></div>" +
+      "<div><span>Aadhaar ends with</span><b>" + esc(res.last4) + "</b></div>" +
+      "<div><span>Address</span><b>" + esc(res.address || "—") + "</b></div>" +
+      "</div>"));
+    const acts = h('<div class="bigchoices"></div>');
+    const big = (label, cls, fn) => { const b = h('<button type="button" class="btn big ' + (cls || "") + '">' + label + "</button>"); b.addEventListener("click", fn); acts.appendChild(b); };
+    const details = () => {
+      const patch = { aadhaarLast4: res.last4, aadhaarRef: res.referenceId };
+      if (!t.dob && PGM_AADHAAR.isoDob(res.dob)) patch.dob = PGM_AADHAAR.isoDob(res.dob);
+      if (!t.gender && /^[MF]$/.test(res.gender)) patch.gender = res.gender.toLowerCase();
+      if (!t.homeAddress && res.address) patch.homeAddress = res.address;
+      return patch;
+    };
+    const persist = async (statusPatch, label) => {
+      try {
+        if (payloadToSave) await api.saveAadhaarQr(t.id, payloadToSave, res.referenceId);
+        save("tenants", Object.assign({}, t, details(), statusPatch), "update", label);
+        close();
+        render();
+      } catch (err) { handleSaveError(err); }
+    };
+    if (ok && owner) {
+      big("✓ Same person — mark Aadhaar verified", "primary", () => persist({ aadhaarStatus: "verified" }, "Aadhaar verified by QR: " + t.name + " (ends " + res.last4 + ")"));
+      big("✗ Not the same person — mark Not OK", "danger", () => persist({ aadhaarStatus: "rejected" }, "Aadhaar rejected: " + t.name));
+    } else if (ok) {
+      big("Send to owner for approval", "primary", () => persist(t.aadhaarStatus === "verified" || t.aadhaarStatus === "rejected" ? {} : { aadhaarStatus: "submitted" }, "Aadhaar QR scanned for owner: " + t.name));
+    } else if (owner) {
+      big("Mark Aadhaar Not OK", "danger", () => persist({ aadhaarStatus: "rejected" }, "Aadhaar QR not genuine: " + t.name));
+    }
+    big("Scan again", "", startScreen);
+    body.appendChild(acts);
+    if (!payloadToSave) body.appendChild(h('<p class="mutetext">Re-checked on this phone from the scan saved earlier.</p>'));
+  }
+
+  openModal(box);
+  // the owner first sees a scan a manager saved, re-checked on this device
+  if (isOwner() && api.fetchAadhaarQr) {
+    body.innerHTML = '<p class="sub">Looking for a saved scan…</p>';
+    api.fetchAadhaarQr(t.id).then((row) => {
+      if (row && row.payload) handlePayload(row.payload, false); else startScreen();
+    }).catch(() => startScreen());
+  } else startScreen();
 }
