@@ -535,3 +535,9 @@ body.has-bottomnav #tabs button .bubble { position: absolute; top: 2px; right: c
 nav.tabs:empty { display: none; }
 .oldowed { display: block; width: 100%; text-align: left; margin: -4px 0 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid #f1c4c0; background: #fdf0ef; color: #8a2c22; font: inherit; font-size: 14px; cursor: pointer; }
 .oldowed b { float: right; }
+.bkcard .rtop, .profilehead .rtop { display: flex; gap: 12px; align-items: center; }
+.bkcard .t { font-weight: 600; font-size: 16px; }
+.bkcard .d, .profilehead .d { color: var(--mute); font-size: 14px; margin-top: 2px; }
+.bkcard .actions, .profilehead .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.card .notes { margin: 10px 0 0; padding: 8px 10px; background: var(--bg, #f4f6f5); border-radius: 8px; white-space: pre-wrap; }
+.profilehead .d a { color: var(--brand); font-weight: 600; text-decoration: none; }

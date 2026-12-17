@@ -342,59 +342,147 @@ function headerTitle(profile) {
 /* Properties, rooms, beds and the tenant list/profile live in places.js. */
 
 /* ---------- bookings, enquiries, waitlist ---------- */
-Views.bookings = (root) => {
+/* Enquiries: who asked for a bed. The list shows name (a link to the
+   enquiry's own page), where things stand and ONE next step; the page shows
+   everything we know and, once they move in, links to their tenant profile. */
+const BOOKING_WORDS = { new: "New", contacted: "Called", confirmed: "Booked", "moved-in": "Moved in", converted: "Moved in", closed: "Closed" };
+const BOOKING_PILL = { new: "warn", contacted: "", confirmed: "good", "moved-in": "good", converted: "good", closed: "" };
+const BOOKING_TYPE = { enquiry: "Asked about a bed", booking: "Booking", waitlist: "Waiting list" };
+function bookingPill(b) { return pill(BOOKING_WORDS[b.status] || b.status, BOOKING_PILL[b.status] || ""); }
+function bookingLink(b) { return '<a class="xlink" href="#/bookings/' + esc(b.id) + '">' + esc(b.name) + "</a>"; }
+function bookingTenant(b) { // the tenant this enquiry became, matched on phone
+  if (b.status !== "moved-in" && b.status !== "converted") return null;
+  const ph = String(b.phone || "").replace(/\D/g, "").slice(-10);
+  return ph ? db.tenants.find((t) => String(t.phone || "").replace(/\D/g, "").slice(-10) === ph) || null : null;
+}
+/* the one obvious next step for an enquiry */
+function bookingNext(b) {
+  if (b.status === "new") return ["Mark called", () => { save("bookings", Object.assign({}, b, { status: "contacted" }), "update", "Enquiry called: " + b.name); render(); }, "primary"];
+  if (b.status === "contacted") return ["Confirm booking", () => { save("bookings", Object.assign({}, b, { type: "booking", status: "confirmed" }), "update", "Booking confirmed: " + b.name); render(); }, "okbtn"];
+  if (b.status === "confirmed") return ["Add as tenant", () => moveInFromBooking(b), "primary"];
+  return null;
+}
+function bookingMore(b) {
+  return [
+    ["Edit details", () => bookingForm(b, () => render())],
+    b.status === "new" && ["Confirm booking", () => { save("bookings", Object.assign({}, b, { type: "booking", status: "confirmed" }), "update", "Booking confirmed: " + b.name); render(); }],
+    b.status !== "moved-in" && b.status !== "converted" && b.status !== "closed" && ["Close (not coming)", () => { save("bookings", Object.assign({}, b, { status: "closed" }), "update", "Enquiry closed: " + b.name); render(); }],
+    b.status === "closed" && ["Open again", () => { save("bookings", Object.assign({}, b, { status: "new" }), "update", "Enquiry opened again: " + b.name); render(); }],
+    ["History", () => showHistory("bookings", b.id)],
+  ];
+}
+
+Views.bookings = (root, args) => {
+  if (args && args[0]) return bookingPage(root, args[0]);
+  const mem = pageMem("bookings", { filter: "open" });
   const wrap = h("<div></div>");
-  wrap.appendChild(h('<div class="card"><h2>Enquiries</h2>' +
-    '<p class="sub">People who asked for a bed. Follow up until they move in or say no.</p>' +
-    '<button class="btn primary" id="addB">+ New enquiry / booking</button></div>'));
+  const head = h('<div class="pagebar"><span class="sub">People who asked for a bed.</span></div>');
+  const add = h('<button class="btn primary" id="addB">+ New enquiry</button>');
+  add.addEventListener("click", () => bookingForm(null, () => render()));
+  head.appendChild(add);
+  wrap.appendChild(head);
 
-  const order = { new: 0, contacted: 1, confirmed: 2 };
-  const list = db.bookings.slice().sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
-  if (!list.length) {
-    wrap.appendChild(h('<div class="card"><div class="empty">No enquiries yet. Log the next call or walk-in so nothing is lost.<br>' +
-      '<button class="btn primary" id="emptyAddB" style="margin-top:8px">+ New enquiry / booking</button></div></div>'));
-    wrap.querySelector("#emptyAddB").addEventListener("click", () => wrap.querySelector("#addB").click());
+  const all = db.bookings.slice();
+  const isOpen = (b) => b.status === "new" || b.status === "contacted" || b.status === "confirmed";
+  const groups = {
+    open: all.filter(isOpen),
+    done: all.filter((b) => b.status === "moved-in" || b.status === "converted"),
+    closed: all.filter((b) => b.status === "closed"),
+    all,
+  };
+  if (!all.length) {
+    wrap.appendChild(h('<div class="card"><div class="empty">No enquiries yet. Note down the next call or walk-in so nobody is forgotten.</div></div>'));
+    root.appendChild(wrap);
+    return;
   }
+  const tools = h('<div class="card tools"></div>');
+  if (all.length > 5) tools.appendChild(searchBox({
+    mem, placeholder: "Search name or phone",
+    suggest: (q) => all.filter((b) => matches(q, b.name, b.phone)).map((b) => ({ label: b.name, sub: (BOOKING_WORDS[b.status] || "") + " · " + (b.phone || ""), href: "#/bookings/" + b.id })),
+    onType: () => paint(),
+  }));
+  tools.appendChild(chipRow([
+    { id: "open", label: "To follow up", count: groups.open.length },
+    { id: "done", label: "Moved in", count: groups.done.length },
+    { id: "closed", label: "Closed", count: groups.closed.length },
+    { id: "all", label: "All", count: all.length },
+  ], mem.filter, (id) => { mem.filter = id; render(); }));
+  wrap.appendChild(tools);
+  const list = h("<div></div>");
+  wrap.appendChild(list);
+  const order = { new: 0, contacted: 1, confirmed: 2 };
 
-  list.forEach((b) => {
-    const card = h('<div class="card"><div class="item"><div class="grow">' +
-      '<div class="t">' + esc(b.name) + " " + pill(b.type, b.type === "waitlist" ? "accent" : "") + "</div>" +
-      '<div class="d">📞 ' + esc(b.phone || "—") + " · from " + fmtDate(b.startDate) +
-      (b.rent ? " · " + fmtINR(b.rent) + "/mo" : "") + "</div>" +
-      (b.notes ? '<div class="d">' + esc(b.notes) + "</div>" : "") + "</div>" +
-      '<div class="actions"></div></div></div>');
-
-    const actions = card.querySelector(".actions");
-    const mk = (label, handler, cls) => {
-      const btn = h('<button class="btn small ' + (cls || "") + '">' + label + "</button>");
-      btn.addEventListener("click", handler);
-      actions.appendChild(btn);
-    };
-    if (b.status === "new") mk("Mark contacted", () => { save("bookings", Object.assign({}, b, { status: "contacted" }), "update", "Enquiry contacted: " + b.name); render(); });
-    if (b.status !== "confirmed" && b.status !== "moved-in") mk("Confirm booking", () => { save("bookings", Object.assign({}, b, { type: "booking", status: "confirmed" }), "update", "Booking confirmed: " + b.name); render(); }, "okbtn");
-    if (b.status === "confirmed") mk("Add as tenant", () => { moveInFromBooking(b); }, "primary");
-    mk("Edit", () => bookingForm(b, () => render()));
-    if (b.status !== "moved-in" && b.status !== "closed") mk("Close", () => { save("bookings", Object.assign({}, b, { status: "closed" }), "update", "Enquiry closed: " + b.name); render(); });
-    mk("History", () => showHistory("bookings", b.id));
-    wrap.appendChild(card);
-  });
-
-  wrap.querySelector("#addB").addEventListener("click", () => bookingForm(null, () => render()));
+  function paint() {
+    list.innerHTML = "";
+    const rows = (groups[mem.filter] || groups.open).filter((b) => matches(mem.q, b.name, b.phone))
+      .sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+    if (!rows.length) { list.appendChild(h('<div class="card"><div class="empty">' + (mem.q ? "No match for “" + esc(mem.q) + "”." : mem.filter === "open" ? "✅ Nobody waiting for a call back." : "Nobody here.") + "</div></div>")); return; }
+    rows.forEach((b) => {
+      const when = b.startDate ? "wants to come " + fmtDate(b.startDate) : "";
+      const card = h('<div class="card bkcard"><div class="rtop">' + avatar({ name: b.name }, 40) +
+        '<div class="grow"><div class="t">' + bookingLink(b) + " " + bookingPill(b) + "</div>" +
+        '<div class="d">' + [esc(b.phone || ""), b.propId ? esc(displayName("properties", b.propId)) : "", when].filter(Boolean).join(" · ") + "</div></div></div>" +
+        '<div class="actions"></div></div>');
+      const acts = card.querySelector(".actions");
+      const nx = bookingNext(b);
+      if (nx) { const bt = h('<button class="btn small ' + nx[2] + '">' + nx[0] + "</button>"); bt.addEventListener("click", nx[1]); acts.appendChild(bt); }
+      const tn = bookingTenant(b);
+      if (tn) acts.appendChild(h('<a class="btn small ghost" href="#/tenants/' + esc(tn.id) + '">Open tenant profile ›</a>'));
+      foldActions(acts, bookingMore(b));
+      list.appendChild(card);
+    });
+  }
+  paint();
   root.appendChild(wrap);
 };
+
+function bookingPage(root, id) {
+  const b = byId("bookings", id);
+  if (!b) { root.appendChild(h('<div class="card"><div class="empty">This enquiry is not here any more. <a href="#/bookings">Back to enquiries</a></div></div>')); return; }
+  const wrap = h("<div></div>");
+  wrap.appendChild(crumbs([["Enquiries", "#/bookings"], [b.name]]));
+  const ph = String(b.phone || "").replace(/\D/g, "").slice(-10);
+  const head = h('<div class="card profilehead"><div class="rtop">' + avatar({ name: b.name }, 64) +
+    '<div class="grow"><h2 style="margin:0">' + esc(b.name) + "</h2>" +
+    "<div>" + bookingPill(b) + (b.type === "waitlist" ? ' <span class="mutetext">on the waiting list</span>' : "") + "</div>" +
+    (ph ? '<div class="d"><a href="tel:' + ph + '">📞 ' + esc(b.phone) + '</a> · <a href="https://wa.me/91' + ph + '" target="_blank" rel="noopener">WhatsApp</a></div>' : "") +
+    '</div></div><div class="actions"></div></div>');
+  const acts = head.querySelector(".actions");
+  const nx = bookingNext(b);
+  if (nx) { const bt = h('<button class="btn ' + nx[2] + '">' + nx[0] + "</button>"); bt.addEventListener("click", nx[1]); acts.appendChild(bt); }
+  const tn = bookingTenant(b);
+  if (tn) acts.appendChild(h('<a class="btn primary" href="#/tenants/' + esc(tn.id) + '">Open tenant profile ›</a>'));
+  wrap.appendChild(head);
+  foldActions(acts, bookingMore(b));
+
+  const row = (k, v) => "<div><span>" + esc(k) + "</span><b>" + (v || "—") + "</b></div>";
+  wrap.appendChild(h('<div class="card"><h3>What they asked for</h3><div class="kv">' +
+    row("PG", b.propId ? propLink(b.propId) : "") +
+    row("Wants to move in", b.startDate ? esc(fmtDate(b.startDate)) : "") +
+    row("Rent agreed", b.rent ? esc(fmtINR(b.rent)) + " a month" : "") +
+    row("Asked on", b.createdAt ? esc(fmtDate(String(b.createdAt).slice(0, 10))) : "") +
+    (tn ? row("Now a tenant", tenantLink(tn.id)) : "") +
+    "</div>" + (b.notes ? '<p class="notes">' + esc(b.notes) + "</p>" : "") + "</div>"));
+
+  // same person asked before? (matched on phone)
+  const others = ph ? db.bookings.filter((x) => x.id !== b.id && String(x.phone || "").replace(/\D/g, "").slice(-10) === ph) : [];
+  if (others.length) wrap.appendChild(h('<div class="card"><h3>Asked before</h3>' + others.map((x) =>
+    '<div class="d">' + bookingLink(x) + " " + bookingPill(x) + (x.createdAt ? " · " + esc(fmtDate(String(x.createdAt).slice(0, 10))) : "") + "</div>").join("") + "</div>"));
+  root.appendChild(wrap);
+}
 
 function bookingForm(b, done) {
   const fields = [
     { key: "type", label: "Type", type: "select", options: [
-      { value: "enquiry", label: "Enquiry" }, { value: "booking", label: "Booking" }, { value: "waitlist", label: "Waitlist" }] },
+      { value: "enquiry", label: "Asked about a bed" }, { value: "booking", label: "Booking (confirmed)" }, { value: "waitlist", label: "Waiting list" }] },
     { key: "name", label: "Name", required: true },
     { key: "phone", label: "Phone", required: true },
-    { key: "propId", label: "Property", type: "select", options: db.properties.map((p) => ({ value: p.id, label: p.name })) },
-    { key: "startDate", label: "Move-in date", type: "date" },
-    { key: "rent", label: "Agreed rent", type: "number" },
+    { key: "propId", label: "PG", type: "select", options: db.properties.map((p) => ({ value: p.id, label: p.name })) },
+    { key: "startDate", label: "Wants to move in on", type: "date" },
+    { key: "rent", label: "Rent agreed (₹ a month)", type: "number" },
     { key: "notes", label: "Notes", type: "textarea" },
   ];
-  openForm(b ? "Edit booking" : "New enquiry / booking", fields, b || { type: "enquiry", status: "new" }, (v) => {
+  openForm(b ? "Edit enquiry — " + b.name : "New enquiry", fields, b || { type: "enquiry", status: "new" }, (v) => {
     v.rent = v.rent ? Number(v.rent) : 0;
     if (b) save("bookings", Object.assign({}, b, v), "update", "Booking updated: " + v.name);
     else { const rec = Object.assign({ id: uid("bkg"), status: "new" }, v); save("bookings", rec, "create", (v.type === "waitlist" ? "Waitlist: " : "Enquiry: ") + v.name); }

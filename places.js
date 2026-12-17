@@ -1149,7 +1149,7 @@ function globalResults(q) {
     if (norm(q).length >= 2 && matches(q, r.name + b.label, r.name + " " + b.label, "bed" + r.name + b.label))
       add("Beds", bedName(b), ({ occupied: "Occupied", empty: "Empty", repair: "Under repair" })[bedState(b)] || "", "#/properties/" + r.propId + "/" + r.id);
   });
-  (db.bookings || []).forEach((b) => { if (matches(q, b.name, b.phone)) add("Enquiries", b.name, (b.type || "") + " · " + (b.status || ""), "#/bookings"); });
+  (db.bookings || []).forEach((b) => { if (matches(q, b.name, b.phone)) add("Enquiries", b.name, (BOOKING_WORDS[b.status] || b.status || "") + (b.phone ? " · " + b.phone : ""), "#/bookings/" + b.id); });
   (db.staff || []).forEach((s) => { if (matches(q, s.name, s.phone, s.role)) add("Staff", s.name, s.role || "", "#/staff"); });
   (db.complaints || []).forEach((c) => { if (matches(q, c.title, c.details)) add("Complaints", c.title, c.status || "", "#/complaints"); });
   return out;
