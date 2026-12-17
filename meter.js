@@ -73,6 +73,7 @@ function meterRoomStep(room, month) {
   if (!room) return;
   const { rd, last } = meterRoomState(room, month);
   if (rd && rd.status === "charged") { toast(room.name + ": the " + fmtMonth(month) + " bill is already added. Nothing to redo."); return; }
+  if (rd && rd.status === "verified" && !isOwner()) { toast(room.name + ": the owner already approved " + rd.curr + " for " + fmtMonth(month) + ". Ask the owner if it needs changing."); return; }
   const box = h('<div class="meterflow"><h2>' + esc(room.name) + " · " + esc(displayName("properties", room.propId)) + "</h2>" +
     '<p class="sub">' + (last ? "Last reading: <b>" + last.curr + "</b> (" + esc(fmtMonth(last.month)) + ")" : "No earlier reading for this room.") +
     (rd && rd.status !== "rejected" ? "<br>Already sent for " + esc(fmtMonth(month)) + ": <b>" + rd.curr + "</b>. A new photo replaces it." : "") + "</p>" +

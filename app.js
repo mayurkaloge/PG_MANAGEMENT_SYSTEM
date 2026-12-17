@@ -838,8 +838,8 @@ Views.electricity = (root) => {
       actions.push('<button class="btn small" data-act="correct">Correct</button>');
       actions.push('<button class="btn small" data-act="reject">Reject</button>');
     }
-    if (rd.status === "verified") {
-      actions.push('<button class="btn small primary" data-act="charge">Post charge</button>');
+    if (rd.status === "verified" && owner) {
+      actions.push('<button class="btn small primary" data-act="charge">Add to tenants\u2019 bills</button>');
     }
     const card = h('<div class="card"><div class="item"><div class="grow">' +
       '<div class="t">' + (room ? roomLink(room.id) : "?") + " · " + fmtMonth(rd.month) + " " + statusPill + "</div>" +
