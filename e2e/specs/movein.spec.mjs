@@ -54,7 +54,7 @@ test.beforeAll(async () => {
 test("the owner moves a tenant into a vacant bed end-to-end (the manager is denied by RLS)", async ({ page, tw, api, flow }) => {
   flow.start("tenant move-in");
   await loginStaff(page, tw, "owner");
-  flow.step("owner sign-in — the move-in runs as owner: the manager's insert is denied by tenants_write_staff (RLS bug, see header)");
+  flow.step("owner sign-in — the add-tenant flow runs as owner");
 
   await page.locator('#tabs button[data-tab="tenants"]').click();
   await page.locator("#addT").click();
@@ -79,23 +79,23 @@ test("the owner moves a tenant into a vacant bed end-to-end (the manager is deni
   expect(bed.data[0].status).toBe("occupied");
   flow.step("DB: tenant row active on bed 2A; bed status occupied");
 
-  /* AC-2.2 negative — the manager's identical insert is denied at the DB:
-     the policy's manages_tenant(id) cannot see a row that does not exist
-     yet, so no manager can ever create a tenant (production RLS bug) */
+  /* 00011: a manager may add tenants in their own PG, but may not mark
+     Aadhaar verified — that decision is owner-only and enforced by the DB */
   const mgrToken = await api.staffToken("manager");
   const denied = await api.insert(
     "tenants",
     {
-      name: "Manager Denial Probe (" + proj() + ")",
+      name: "Manager Verified Probe (" + proj() + ")",
       phone: "962222222" + { mobile: 1, tablet: 2, desktop: 3 }[proj()],
       bed_id: tw.property.beds.bed2B,
       joined_on: new Date().toISOString().slice(0, 10),
       status: "active",
+      aadhaar_status: "verified",
     },
     mgrToken
   );
-  expect(denied.ok, "manager tenant insert must be denied by tenants_write_staff").toBeFalsy();
-  flow.step("DB denied the manager's tenant insert (RLS): " + (denied.status || ""));
+  expect(denied.ok, "a manager must not create a tenant already marked Aadhaar-verified").toBeFalsy();
+  flow.step("DB denied the manager's self-verified tenant insert: " + (denied.status || ""));
 
   /* the UI must stop offering the now-occupied bed */
   await page.goto(page.url().replace(/#.*$/, "#/tenants"));
@@ -108,7 +108,7 @@ test("the owner moves a tenant into a vacant bed end-to-end (the manager is deni
 
 test("double-assigning an occupied bed is rejected at the database", async ({ api, tw, flow }) => {
   flow.start("one-active-per-bed guard");
-  /* the OWNER token: the RLS bug denies manager inserts outright (asserted
+  /* the OWNER token (a manager could insert too since 00011; asserted
      in the move-in test); the guard below needs an insert that gets past RLS */
   const token = await api.staffToken("owner");
   const attempt = await api.insert(

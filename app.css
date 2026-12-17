@@ -374,3 +374,11 @@ a.btn.small { padding: 5px 12px; min-height: 36px; }
 .profile .phead .d { margin: 2px 0; font-size: 14px; }
 .profile .phead a { color: var(--brand); font-weight: 600; text-decoration: none; }
 .profile .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* PG switcher in the header */
+.scopepick {
+  display: block; width: 100%; margin: 8px 0 2px; min-height: 40px; padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.16); color: inherit; border: 1px solid rgba(255, 255, 255, 0.35);
+  font: 600 14.5px "Inter", sans-serif; border-radius: 10px;
+}
+.scopepick option { color: #14231f; }

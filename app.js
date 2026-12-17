@@ -179,9 +179,10 @@ function wireHistory(scope) {
   );
 }
 function verifPill(v) {
-  if (v === "verified") return pill("verified", "good");
-  if (v === "submitted") return pill("submitted", "warn");
-  return pill("pending", "bad");
+  if (v === "verified") return pill("Verified", "good");
+  if (v === "rejected") return pill("Not OK", "bad");
+  if (v === "submitted") return pill("Documents collected", "warn");
+  return pill("Not checked", "bad");
 }
 
 /* =========================================================
@@ -265,11 +266,12 @@ function render() {
   const routeArgs = parts.slice(1);
   renderNav();
   renderUserChip();
+  renderScopePicker();
   if (!ROUTES.canAccess(profile.role, currentTab)) {
     notPermitted(view, currentTab);
   } else {
     const fn = Views[currentTab] || Views.dash;
-    fn(view, routeArgs);
+    withScope(() => fn(view, routeArgs));
     wireHistory(view);
   }
   document.title = db.settings.pgName + " · PG Manager";
@@ -361,21 +363,35 @@ function tenantForm(t, done) {
   });
 }
 
+/* Verification: managers collect documents ("Documents collected");
+   only the owner marks Verified / Not OK or undoes a decision. The database
+   enforces the same rule (00011 guard_tenant_verification) and stamps who
+   decided and when. */
+const VERIF_WORDS = { pending: "Not checked yet", submitted: "Documents collected", verified: "Verified ✓", rejected: "Not OK ✗" };
 function verifyForm(t, done) {
+  const owner = currentProfile() && currentProfile().role === "owner";
+  const opts = (cur) => {
+    const ids = owner ? ["pending", "submitted", "verified", "rejected"]
+      : (cur === "verified" || cur === "rejected") ? [cur] : ["pending", "submitted"];
+    return ids.map((id) => ({ value: id, label: VERIF_WORDS[id] }));
+  };
+  const stamp = (at) => at ? " · decided " + fmtDateTime(at) : "";
   const fields = [
-    { key: "aadhaarStatus", label: "Aadhaar e-KYC", type: "select", options: [
-      { value: "pending", label: "Pending" }, { value: "submitted", label: "Submitted" }, { value: "verified", label: "Verified" }] },
-    { key: "aadhaarRef", label: "Aadhaar e-KYC reference", small: "eKYC reference id / file placeholder", value: t.aadhaarRef || "" },
-    { key: "policeStatus", label: "Police verification", type: "select", options: [
-      { value: "pending", label: "Pending" }, { value: "submitted", label: "Submitted" }, { value: "verified", label: "Verified" }] },
-    { key: "policeRef", label: "Police verification reference", value: t.policeRef || "" },
-    { key: "docsNote", label: "Uploaded documents", type: "textarea", small: "Phase 1 placeholder — note where the document copy is kept", value: t.docsNote || "" },
+    { key: "aadhaarStatus", label: "Aadhaar", type: "select", options: opts(t.aadhaarStatus),
+      small: (!owner && (t.aadhaarStatus === "verified" || t.aadhaarStatus === "rejected") ? "only the owner can change this" : "") + stamp(t.aadhaarCheckedAt) },
+    { key: "aadhaarRef", label: "Aadhaar note", small: "last 4 digits only, e.g. XXXX-XXXX-1234", value: t.aadhaarRef || "" },
+    { key: "policeStatus", label: "Police verification", type: "select", options: opts(t.policeStatus),
+      small: (!owner && (t.policeStatus === "verified" || t.policeStatus === "rejected") ? "only the owner can change this" : "") + stamp(t.policeCheckedAt) },
+    { key: "policeRef", label: "Police form number", value: t.policeRef || "" },
   ];
   openForm("Verification — " + t.name, fields, { aadhaarStatus: t.aadhaarStatus, policeStatus: t.policeStatus }, (v) => {
+    if (/\d{8,}/.test(String(v.aadhaarRef).replace(/[\s-]/g, ""))) {
+      toast("Don't type the full Aadhaar number — only the last 4 digits."); return;
+    }
     const next = Object.assign({}, t, v);
-    save("tenants", next, "update", "Verification updated: " + t.name + " · Aadhaar " + v.aadhaarStatus + ", police " + v.policeStatus);
+    save("tenants", next, "update", "Verification: " + t.name + " · Aadhaar " + VERIF_WORDS[v.aadhaarStatus] + ", police " + VERIF_WORDS[v.policeStatus]);
     closeModal(); done();
-  });
+  }, "Save");
 }
 
 function agreementForm(t, ag, done) {

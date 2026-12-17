@@ -20,6 +20,70 @@ function bedTenant(bedId) {
   return _occ[bedId] || null;
 }
 
+/* ---------- PG switcher: "All PGs" or one PG ----------
+   The owner (or a manager with several PGs) picks one PG at the top; every
+   screen then shows only that PG's rooms, beds, tenants, rent, readings,
+   bookings and complaints. Implemented once, here: while a screen draws,
+   the global db is swapped for a filtered view of it. Rows added during the
+   draw are forwarded to the real arrays. The database's RLS stays the real
+   boundary — this only narrows what an allowed user is looking at. */
+let pgScope = "";
+try { pgScope = localStorage.getItem("pgm-scope") || ""; } catch (_) { /* private mode */ }
+
+function scopeValid() {
+  return !!pgScope && !!db && db.properties.some((p) => p.id === pgScope);
+}
+function scopedDb(real) {
+  const sub = Object.assign({}, real);
+  const fwd = (col, rows) => {
+    rows.push = function (...items) { real[col].push(...items); return Array.prototype.push.apply(this, items); };
+    sub[col] = rows;
+  };
+  const roomIds = new Set(real.rooms.filter((r) => r.propId === pgScope).map((r) => r.id));
+  const bedIds = new Set(real.beds.filter((b) => roomIds.has(b.roomId)).map((b) => b.id));
+  const tenantIds = new Set(real.tenants.filter((t) => bedIds.has(t.bedId)).map((t) => t.id));
+  fwd("properties", real.properties.filter((p) => p.id === pgScope));
+  fwd("rooms", real.rooms.filter((r) => roomIds.has(r.id)));
+  fwd("beds", real.beds.filter((b) => bedIds.has(b.id)));
+  fwd("tenants", real.tenants.filter((t) => tenantIds.has(t.id)));
+  ["rent", "receipts", "charges", "agreements", "mealBookings"].forEach((c) => {
+    if (Array.isArray(real[c])) fwd(c, real[c].filter((r) => !r.tenantId || tenantIds.has(r.tenantId)));
+  });
+  if (Array.isArray(real.readings)) fwd("readings", real.readings.filter((r) => roomIds.has(r.roomId)));
+  ["bookings", "complaints"].forEach((c) => {
+    if (Array.isArray(real[c])) fwd(c, real[c].filter((r) => (r.propId ? r.propId === pgScope : (!r.tenantId || tenantIds.has(r.tenantId)))));
+  });
+  return sub;
+}
+function withScope(fn) {
+  if (!scopeValid()) return fn();
+  const real = db;
+  db = scopedDb(real);
+  _occ = null;
+  try { return fn(); } finally { db = real; _occ = null; }
+}
+function setScope(id) {
+  pgScope = id || "";
+  try { localStorage.setItem("pgm-scope", pgScope); } catch (_) { /* ignore */ }
+  render();
+}
+/* The switcher in the header: only when there is more than one PG to choose. */
+function renderScopePicker() {
+  const old = document.getElementById("pgScope");
+  if (old) old.remove();
+  const prof = currentProfile();
+  if (!prof || prof.role === "tenant" || !db || db.properties.length < 2) return;
+  if (pgScope && !scopeValid()) pgScope = "";
+  const sel = h('<select id="pgScope" class="scopepick" aria-label="Show which PG"></select>');
+  sel.appendChild(h('<option value="">All PGs (' + db.properties.length + ")</option>"));
+  db.properties.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((p) =>
+    sel.appendChild(h('<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>")));
+  sel.value = pgScope;
+  sel.addEventListener("change", () => setScope(sel.value));
+  const header = document.querySelector(".app-header");
+  header.insertBefore(sel, document.getElementById("tabs"));
+}
+
 /* ---------- per-page memory: search text, filter, sort, open rows ---------- */
 const uiMem = {};
 function pageMem(key, defaults) {
@@ -202,6 +266,9 @@ Views.properties = (root, args) => {
     if (args[1]) return roomPage(root, prop, args[1]);
     return propPage(root, prop);
   }
+  // one PG chosen in the switcher (or a manager with one PG): open it directly
+  if (scopeValid()) return propPage(root, byId("properties", pgScope));
+  if (!isOwner() && db.properties.length === 1) return propPage(root, db.properties[0]);
   const mem = pageMem("props", { sort: "name" });
   const wrap = h("<div></div>");
   const head = h('<div class="card pagehead"><div class="titlerow"><h2>My PGs</h2></div>' +
@@ -246,7 +313,7 @@ Views.properties = (root, args) => {
   wrap.appendChild(tools);
   wrap.appendChild(list);
 
-  function paint() {
+  function paint() { withScope(() => {
     list.innerHTML = "";
     const rows = db.properties.map((p) => ({ p, rooms: roomsOfProp(p.id).length, st: placeStats(bedsOfProp(p.id)) }))
       .filter((x) => matches(mem.q, x.p.name, x.p.address) ||
@@ -276,7 +343,7 @@ Views.properties = (root, args) => {
       row.querySelector(".more").addEventListener("click", () => { mem.open[p.id] = !open; paint(); });
       list.appendChild(row);
     });
-  }
+  }); }
   paint();
   root.appendChild(wrap);
 };
@@ -316,9 +383,11 @@ function propPage(root, prop) {
     '<p class="sub">' + esc(prop.address || "") + "</p>" +
     '<div class="actions"></div></div>');
   const acts = head.querySelector(".actions");
-  const addRoom = h('<button class="btn primary">+ Add room</button>');
-  addRoom.addEventListener("click", () => roomForm(null, () => render(), prop.id));
-  acts.appendChild(addRoom);
+  if (isOwner()) {
+    const addRoom = h('<button class="btn primary">+ Add room</button>');
+    addRoom.addEventListener("click", () => roomForm(null, () => render(), prop.id));
+    acts.appendChild(addRoom);
+  }
   if (st.empty) {
     const addT = h('<button class="btn">+ Add tenant</button>');
     addT.addEventListener("click", () => addTenantForm({ propId: prop.id }));
@@ -353,7 +422,7 @@ function propPage(root, prop) {
   wrap.appendChild(tools);
   wrap.appendChild(list);
 
-  function paint() {
+  function paint() { withScope(() => {
     const data = rooms.map((r) => ({ r, beds: bedsOfRoom(r.id) })).map((x) => Object.assign(x, { st: placeStats(x.beds) }));
     const counts = { all: data.length, hasEmpty: data.filter((x) => x.st.empty).length, full: data.filter((x) => !x.st.empty && x.st.beds).length };
     chipsHolder.innerHTML = "";
@@ -368,8 +437,8 @@ function propPage(root, prop) {
       (matches(mem.q, x.r.name) || x.beds.some((b) => { const t = bedTenant(b.id); return matches(mem.q, "bed" + b.label) || (t && matches(mem.q, t.name, t.phone)); })))
       .sort((a, b) => a.r.name.localeCompare(b.r.name, undefined, { numeric: true }));
     if (!rooms.length) {
-      const e = h('<div class="empty">No rooms yet in ' + esc(prop.name) + '.<br><button class="btn primary" style="margin-top:8px">+ Add the first room</button></div>');
-      e.querySelector("button").addEventListener("click", () => roomForm(null, () => render(), prop.id));
+      const e = h('<div class="empty">No rooms yet in ' + esc(prop.name) + "." + (isOwner() ? '<br><button class="btn primary" style="margin-top:8px">+ Add the first room</button>' : " Ask the owner to add rooms.") + "</div>");
+      if (isOwner()) e.querySelector("button").addEventListener("click", () => roomForm(null, () => render(), prop.id));
       list.appendChild(e);
       return;
     }
@@ -384,7 +453,7 @@ function propPage(root, prop) {
         (names.length ? '<span class="d">' + esc(names.join(", ")) + "</span>" : "") +
         '</span><span class="chev" aria-hidden="true">›</span></a>'));
     });
-  }
+  }); }
   paint();
   root.appendChild(wrap);
 }
@@ -407,12 +476,14 @@ function roomPage(root, prop, roomId) {
     '<p class="sub">' + esc(prop.name) + " · " + beds.length + (beds.length === 1 ? " bed" : " beds") + " · " + esc(rentRange(beds)) + "</p>" +
     '<div class="actions"></div></div>');
   const acts = head.querySelector(".actions");
-  const addBed = h('<button class="btn primary">+ Add bed</button>');
-  addBed.addEventListener("click", () => bedForm(null, () => render(), room.id));
-  acts.appendChild(addBed);
-  const ed = h('<button class="btn">Edit room</button>');
-  ed.addEventListener("click", () => roomForm(room, () => render(), prop.id));
-  acts.appendChild(ed);
+  if (isOwner()) {
+    const addBed = h('<button class="btn primary">+ Add bed</button>');
+    addBed.addEventListener("click", () => bedForm(null, () => render(), room.id));
+    acts.appendChild(addBed);
+    const ed = h('<button class="btn">Edit room</button>');
+    ed.addEventListener("click", () => roomForm(room, () => render(), prop.id));
+    acts.appendChild(ed);
+  }
   const hist = h('<button class="btn">History</button>');
   hist.addEventListener("click", () => showHistory("rooms", room.id));
   acts.appendChild(hist);
@@ -433,7 +504,7 @@ function roomPage(root, prop, roomId) {
   wrap.appendChild(tools);
   wrap.appendChild(list);
 
-  function paint() {
+  function paint() { withScope(() => {
     chipsHolder.innerHTML = "";
     chipsHolder.appendChild(chipRow([
       { id: "all", label: "All", count: st.beds },
@@ -442,8 +513,8 @@ function roomPage(root, prop, roomId) {
     ].concat(st.repair ? [{ id: "repair", label: "Under repair", count: st.repair }] : []), mem.filter, (id) => { mem.filter = id; paint(); }));
     list.innerHTML = "";
     if (!beds.length) {
-      const e = h('<div class="card"><div class="empty">No beds in ' + esc(room.name) + ' yet.<br><button class="btn primary" style="margin-top:8px">+ Add the first bed</button></div></div>');
-      e.querySelector("button").addEventListener("click", () => bedForm(null, () => render(), room.id));
+      const e = h('<div class="card"><div class="empty">No beds in ' + esc(room.name) + " yet." + (isOwner() ? '<br><button class="btn primary" style="margin-top:8px">+ Add the first bed</button>' : " Ask the owner to add beds.") + "</div></div>");
+      if (isOwner()) e.querySelector("button").addEventListener("click", () => bedForm(null, () => render(), room.id));
       list.appendChild(e);
       return;
     }
@@ -451,7 +522,7 @@ function roomPage(root, prop, roomId) {
       (matches(mem.q, "bed" + b.label, b.label) || (bedTenant(b.id) && matches(mem.q, bedTenant(b.id).name, bedTenant(b.id).phone))));
     if (!shown.length) list.appendChild(h('<div class="card"><div class="empty">No bed matches this filter.</div></div>'));
     shown.forEach((bed) => list.appendChild(bedCard(bed, prop, room)));
-  }
+  }); }
   paint();
   root.appendChild(wrap);
 }
@@ -476,7 +547,7 @@ function bedCard(bed, prop, room) {
     acts.appendChild(b);
   }
   const mk = (label, fn) => { const b = h('<button class="btn small">' + label + "</button>"); b.addEventListener("click", fn); acts.appendChild(b); };
-  mk("Edit", () => bedForm(bed, () => render(), room.id));
+  if (isOwner()) mk("Edit", () => bedForm(bed, () => render(), room.id));
   if (!t) {
     mk(s === "repair" ? "Ready again" : "Under repair", () => {
       const next = s === "repair" ? "vacant" : "maintenance";
@@ -629,7 +700,7 @@ Views.tenants = (root, args) => {
   wrap.appendChild(tools);
   wrap.appendChild(list);
 
-  function paint() {
+  function paint() { withScope(() => {
     chipsHolder.innerHTML = "";
     chipsHolder.appendChild(chipRow([
       { id: "active", label: "Staying now", count: active.length },
@@ -655,7 +726,7 @@ Views.tenants = (root, args) => {
         '<span class="d">' + (ok ? pill("Verified", "good") : pill("Not verified", "bad")) + "</span>" +
         '</span><span class="chev" aria-hidden="true">›</span></a>'));
     });
-  }
+  }); }
   paint();
   root.appendChild(wrap);
 };
