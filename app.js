@@ -518,6 +518,8 @@ function checkOut(t, done) {
 }
 
 /* ---------- rent ---------- */
+function monthShortName(mk) { return new Date(mk + "-01T00:00:00").toLocaleDateString("en-IN", { month: "short", year: "numeric" }); }
+
 Views.rent = (root) => {
   ensureMonthRecords(thisMonth());
   const mem = pageMem("rent", { filter: "unpaid", month: thisMonth() });
@@ -561,12 +563,21 @@ Views.rent = (root) => {
     const collected = rows.reduce((a, r) => a + (Number(r.paidAmount) || 0), 0);
     const pending = unpaid.reduce((a, r) => a + rentBalance(r), 0);
     const late = unpaid.filter((r) => isOverdue(r));
+    const older = db.rent.filter((r) => r.month < mem.month && rentBalance(r) > 0);
+    const olderAmt = older.reduce((a, r) => a + rentBalance(r), 0);
 
     stripHolder.innerHTML = "";
     stripHolder.appendChild(statStrip([
       { v: fmtINR(collected), k: "collected", cls: "good", onClick: () => { mem.filter = "paid"; paint(); } },
       { v: fmtINR(pending), k: unpaid.length + " not paid" + (late.length ? " · " + late.length + " late" : " yet"), cls: pending ? "bad" : "good", onClick: () => { mem.filter = "unpaid"; paint(); } },
     ]));
+    // money still owed from before this month never drops out of sight
+    if (olderAmt) {
+      const ob = h('<button type="button" class="oldowed">⚠ ' + fmtINR(olderAmt) + " still owed from earlier months · " +
+        new Set(older.map((r) => r.tenantId)).size + " tenant" + (new Set(older.map((r) => r.tenantId)).size > 1 ? "s" : "") + " <b>Show ›</b></button>");
+      ob.addEventListener("click", () => { mem.filter = "earlier"; paint(); });
+      stripHolder.appendChild(ob);
+    }
 
     chipsHolder.innerHTML = "";
     const chips = [
@@ -574,15 +585,17 @@ Views.rent = (root) => {
       { id: "paid", label: "Paid", count: paid.length },
       { id: "all", label: "All", count: rows.length },
     ];
+    if (older.length) chips.push({ id: "earlier", label: "Earlier months", count: older.length });
     if (asks.length) chips.push({ id: "asks", label: owner ? "Discount to approve" : "Discount asked", count: asks.length });
     chipsHolder.appendChild(chipRow(chips, mem.filter, (id) => { mem.filter = id; paint(); }));
 
-    const pool = { unpaid, paid, all: rows, asks }[mem.filter] || unpaid;
+    const earlier = older.slice().sort((a, b) => a.month.localeCompare(b.month));
+    const pool = { unpaid, paid, all: rows, asks, earlier }[mem.filter] || unpaid;
     const shown = pool.filter((r) => { const t = byId("tenants", r.tenantId); return t && matches(mem.q, t.name, t.phone, placeLine(t)); })
       .sort((a, b) => (rentBalance(b) > 0) - (rentBalance(a) > 0) || (isOverdue(b) - isOverdue(a)) || displayName("tenants", a.tenantId).localeCompare(displayName("tenants", b.tenantId)));
 
     list.innerHTML = "";
-    if (!rows.length) {
+    if (!rows.length && mem.filter !== "earlier") {
       const e = h('<div class="card"><div class="empty">No rent for ' + esc(fmtMonth(mem.month)) + ". Rent appears here once tenants are added.<br>" +
         '<a class="btn" href="#/tenants" style="margin-top:8px">Go to tenants</a></div></div>');
       list.appendChild(e);
@@ -610,7 +623,14 @@ Views.rent = (root) => {
     const card = h('<div class="card rentcard st-' + cls + '"><div class="rtop">' + avatar(t, 40) +
       '<div class="grow"><div class="t">' + tenantLink(t.id) + '</div><div class="d">' + esc(placeLine(t)) + "</div></div>" +
       '<div class="amt">' + fmtINR(bal > 0 ? bal : paidAmt) + "</div></div>" +
-      '<div class="rstat ' + cls + 'text">' + esc(status) + "</div>" +
+      '<div class="rstat ' + cls + 'text">' + (r.month !== mem.month ? "<b>" + esc(fmtMonth(r.month)) + ":</b> " : "") + esc(status) + "</div>" +
+      (() => { // also owes for earlier months? say so on this card
+        if (r.month !== mem.month) return "";
+        const old = earlierOwed(r.tenantId, r.month);
+        if (!old.length) return "";
+        const amt = old.reduce((a, x) => a + rentBalance(x), 0);
+        return '<div class="rnote badtext">Also owes ' + fmtINR(amt) + " from " + old.map((x) => esc(monthShortName(x.month))).join(", ") + "</div>";
+      })() +
       (r.waiverStatus === "pending" ? '<div class="rnote">Discount asked: <b>' + fmtINR(r.waiverAmount) + "</b>" + (r.waiverNote ? " — " + esc(r.waiverNote) : "") + "</div>" : "") +
       (r.waiverStatus === "approved" ? '<div class="rnote goodtext">Discount given: ' + fmtINR(r.waiverAmount) + "</div>" : "") +
       '<div class="ractions"></div><div class="rmore" hidden></div></div>');

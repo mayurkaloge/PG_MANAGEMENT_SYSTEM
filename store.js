@@ -476,6 +476,18 @@ function rentDue(rec) {
 function rentBalance(rec) {
   return rentDue(rec) - (Number(rec.paidAmount) || 0);
 }
+/* Everything still owed, all months up to and including `upTo` (default:
+   this month). Old months never drop out of the total just because a new
+   month started. */
+function owedRows(upTo) {
+  const lim = upTo || thisMonth();
+  return db.rent.filter((r) => r.month <= lim && rentBalance(r) > 0);
+}
+/* What a tenant owes from months before `month`, oldest first */
+function earlierOwed(tenantId, month) {
+  return db.rent.filter((r) => r.tenantId === tenantId && r.month < month && rentBalance(r) > 0)
+    .sort((a, b) => a.month.localeCompare(b.month));
+}
 function isOverdue(rec) {
   return rec.status !== "paid" && rentBalance(rec) > 0 && rec.dueDate < todayISO();
 }

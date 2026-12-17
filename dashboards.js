@@ -53,7 +53,11 @@ Views.ownerDash = (root) => {
   const due = Math.max(0, expectedFor(mk) - collected);
   const rows = db.rent.filter((r) => r.month === mk);
   const unpaid = rows.filter((r) => rentBalance(r) > 0);
-  const late = unpaid.filter((r) => isOverdue(r));
+  const owed = owedRows(mk);
+  const owedAmt = owed.reduce((a, r) => a + rentBalance(r), 0);
+  const owedPeople = new Set(owed.map((r) => r.tenantId)).size;
+  const late = owed.filter((r) => isOverdue(r));
+  const lateFor = new Set(late.map((r) => r.tenantId)).size;
   const flagged = db.readings.filter((r) => r.status === "flagged").length;
   const asks = rows.filter((r) => r.waiverStatus === "pending").length;
   const openC = db.complaints.filter((c) => c.status !== "resolved").length;
@@ -64,7 +68,7 @@ Views.ownerDash = (root) => {
   const wrap = h("<div></div>");
   wrap.appendChild(statStrip([
     { v: fmtINR(collected), k: "collected in " + monthShort(mk), cls: "good", onClick: () => goFiltered("rent", "paid") },
-    { v: fmtINR(due), k: unpaid.length + " not paid for " + monthShort(mk), cls: due ? "bad" : "good", onClick: () => goFiltered("rent", "unpaid") },
+    { v: fmtINR(owedAmt), k: "still to collect · " + owedPeople + (owedPeople === 1 ? " tenant" : " tenants"), cls: owedAmt ? "bad" : "good", onClick: () => goFiltered("rent", "unpaid") },
     { v: occ.used + "/" + occ.total, k: "beds filled", href: "#/properties" },
     { v: empty, k: "empty beds", cls: empty ? "warn" : "good", href: "#/properties" },
   ]));
@@ -73,7 +77,7 @@ Views.ownerDash = (root) => {
   const ex = h('<div class="card"><h2>Needs attention</h2><div class="todolist"></div></div>');
   const tl = ex.querySelector(".todolist");
   const jobs = [
-    late.length && { sev: "bad", n: late.length, text: "tenant" + (late.length > 1 ? "s" : "") + " late with rent", sub: fmtINR(late.reduce((a, r) => a + rentBalance(r), 0)) + " pending", go: () => goFiltered("rent", "unpaid") },
+    lateFor && { sev: "bad", n: lateFor, text: "tenant" + (lateFor > 1 ? "s" : "") + " late with rent", sub: fmtINR(late.reduce((a, r) => a + rentBalance(r), 0)) + " pending" + (late.some((r) => r.month < mk) ? ", incl. earlier months" : ""), go: () => goFiltered("rent", "unpaid") },
     asks && { sev: "warn", n: asks, text: "discount request" + (asks > 1 ? "s" : "") + " to approve", go: () => goFiltered("rent", "asks") },
     openC && { sev: "warn", n: openC, text: "repair" + (openC > 1 ? "s" : "") + " / complaint" + (openC > 1 ? "s" : "") + " open", go: () => goRoute("complaints") },
     flagged && { sev: "warn", n: flagged, text: "meter reading" + (flagged > 1 ? "s" : "") + " to check", go: () => goRoute("electricity") },
@@ -107,8 +111,11 @@ Views.managerDash = (root) => {
   const occ = occupancy();
   const rows = db.rent.filter((r) => r.month === mk);
   const unpaid = rows.filter((r) => rentBalance(r) > 0);
-  const late = unpaid.filter((r) => isOverdue(r));
-  const due = unpaid.reduce((a, r) => a + rentBalance(r), 0);
+  const owed = owedRows(mk);
+  const due = owed.reduce((a, r) => a + rentBalance(r), 0);
+  const owedPeople = new Set(owed.map((r) => r.tenantId)).size;
+  const late = owed.filter((r) => isOverdue(r));
+  const lateFor = new Set(late.map((r) => r.tenantId)).size;
   const empty = Math.max(0, occ.total - occ.used);
   const openC = db.complaints.filter((c) => c.status !== "resolved").length;
   const flagged = db.readings.filter((r) => r.status === "flagged").length;
@@ -118,12 +125,12 @@ Views.managerDash = (root) => {
 
   const wrap = h("<div></div>");
   wrap.appendChild(statStrip([
-    { v: fmtINR(due), k: unpaid.length + " not paid for " + monthShort(mk), cls: due ? "bad" : "good", onClick: () => goFiltered("rent", "unpaid") },
+    { v: fmtINR(due), k: "still to collect · " + owedPeople + (owedPeople === 1 ? " tenant" : " tenants"), cls: due ? "bad" : "good", onClick: () => goFiltered("rent", "unpaid") },
     { v: empty, k: "empty beds", cls: empty ? "warn" : "good", href: "#/properties" },
   ]));
   const ex = h('<div class="card"><h2>Your jobs today</h2><div class="todolist"></div></div>');
   todoRows(ex.querySelector(".todolist"), [
-    late.length && { sev: "bad", n: late.length, text: "tenant" + (late.length > 1 ? "s" : "") + " late with rent", sub: "Collect " + fmtINR(late.reduce((a, r) => a + rentBalance(r), 0)), go: () => goFiltered("rent", "unpaid") },
+    lateFor && { sev: "bad", n: lateFor, text: "tenant" + (lateFor > 1 ? "s" : "") + " late with rent", sub: "Collect " + fmtINR(late.reduce((a, r) => a + rentBalance(r), 0)) + (late.some((r) => r.month < mk) ? ", incl. earlier months" : ""), go: () => goFiltered("rent", "unpaid") },
     staffLeft && { sev: "warn", n: staffLeft, text: "staff attendance to mark", go: () => goRoute("staff") },
     openC && { sev: "warn", n: openC, text: "repair" + (openC > 1 ? "s" : "") + " / complaint" + (openC > 1 ? "s" : "") + " open", go: () => goRoute("complaints") },
     flagged && { sev: "warn", n: flagged, text: "meter reading" + (flagged > 1 ? "s" : "") + " to check", go: () => goRoute("electricity") },
