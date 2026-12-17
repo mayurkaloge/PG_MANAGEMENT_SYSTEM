@@ -1,0 +1,697 @@
+/* PG Manager — simple drill-down for places and people.
+   PGs → Rooms → Beds → Tenant profile, each its own page (hash route) so the
+   phone's Back button returns to the same level with the same search and
+   filters. Every list has a search box that shows matches in a dropdown while
+   typing and filters the list at the same time. Rent lives on the bed only.
+
+   Loaded after app.js (shared global scope): uses h, esc, pill, toast, openForm,
+   closeModal, save, runFlow, render, showHistory and the store lookups. */
+"use strict";
+
+/* Bed → tenant lookup, built once per synchronous paint (a microtask clears it),
+   so 70 PGs with a thousand beds stay instant while typing in a search box. */
+let _occ = null;
+function bedTenant(bedId) {
+  if (!_occ) {
+    _occ = {};
+    activeTenants().forEach((t) => { if (t.bedId) _occ[t.bedId] = t; });
+    Promise.resolve().then(() => { _occ = null; });
+  }
+  return _occ[bedId] || null;
+}
+
+/* ---------- per-page memory: search text, filter, sort, open rows ---------- */
+const uiMem = {};
+function pageMem(key, defaults) {
+  if (!uiMem[key]) uiMem[key] = Object.assign({ q: "", filter: "all", sort: "name", open: {} }, defaults || {});
+  return uiMem[key];
+}
+
+function norm(s) { return String(s == null ? "" : s).toLowerCase().replace(/\s+/g, ""); }
+function matches(q, ...fields) {
+  const n = norm(q);
+  if (!n) return true;
+  return fields.some((f) => norm(f).indexOf(n) >= 0);
+}
+function isOwner() { const p = currentProfile(); return !!p && p.role === "owner"; }
+
+/* ---------- small building blocks ---------- */
+function crumbs(parts) {
+  const nav = h('<nav class="crumbs" aria-label="You are here"></nav>');
+  parts.forEach(([label, href], i) => {
+    if (i) nav.appendChild(h('<span class="sep">›</span>'));
+    nav.appendChild(href && i < parts.length - 1
+      ? h('<a href="' + esc(href) + '">' + esc(label) + "</a>")
+      : h('<span class="here">' + esc(label) + "</span>"));
+  });
+  return nav;
+}
+
+function initials(name) {
+  return String(name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "?";
+}
+function avatar(t, size) {
+  const s = size || 40;
+  if (t && t.photoUrl) return '<img class="avatar" style="width:' + s + "px;height:" + s + 'px" src="' + esc(t.photoUrl) + '" alt="">';
+  return '<span class="avatar" style="width:' + s + "px;height:" + s + "px;font-size:" + Math.round(s * 0.38) + 'px">' + esc(initials(t && t.name)) + "</span>";
+}
+
+/* Chips: [{ id, label, count }] → one row of big tap-able filters. */
+function chipRow(chips, current, onPick) {
+  const row = h('<div class="chips" role="tablist"></div>');
+  chips.forEach((c) => {
+    const b = h('<button type="button" role="tab" class="chip' + (c.id === current ? " on" : "") + '">' +
+      esc(c.label) + (c.count != null ? ' <span class="n">' + c.count + "</span>" : "") + "</button>");
+    b.setAttribute("aria-selected", c.id === current ? "true" : "false");
+    b.addEventListener("click", () => onPick(c.id));
+    row.appendChild(b);
+  });
+  return row;
+}
+
+/* Search box with a live dropdown of matches.
+   opts: { mem, placeholder, suggest(q) → [{ label, sub, href }], onType(q) } */
+function searchBox(opts) {
+  const box = h('<div class="searchbox"><span class="ico" aria-hidden="true">🔍</span>' +
+    '<input type="search" autocomplete="off" enterkeyhint="search">' +
+    '<button type="button" class="clr" aria-label="Clear search">✕</button>' +
+    '<div class="sdrop" role="listbox" hidden></div></div>');
+  const input = box.querySelector("input");
+  const drop = box.querySelector(".sdrop");
+  const clr = box.querySelector(".clr");
+  input.placeholder = opts.placeholder || "Search";
+  input.setAttribute("aria-label", opts.placeholder || "Search");
+  input.value = opts.mem.q || "";
+  clr.hidden = !input.value;
+
+  function paintDrop() {
+    const q = input.value.trim();
+    drop.innerHTML = "";
+    if (!q || document.activeElement !== input) { drop.hidden = true; return; }
+    const hits = (opts.suggest(q) || []).slice(0, 8);
+    if (!hits.length) {
+      drop.appendChild(h('<div class="none">No match for “' + esc(q) + '”</div>'));
+    }
+    hits.forEach((m) => {
+      const a = h('<a class="opt" role="option" href="' + esc(m.href) + '"><span class="l">' + esc(m.label) + "</span>" +
+        (m.sub ? '<span class="s">' + esc(m.sub) + "</span>" : "") + "</a>");
+      // keep the tap from blurring the input before navigation happens
+      a.addEventListener("mousedown", (e) => e.preventDefault());
+      a.addEventListener("click", () => { drop.hidden = true; });
+      drop.appendChild(a);
+    });
+    drop.hidden = false;
+  }
+  input.addEventListener("input", () => {
+    opts.mem.q = input.value;
+    clr.hidden = !input.value;
+    if (opts.onType) opts.onType(input.value);
+    paintDrop();
+  });
+  input.addEventListener("focus", () => { opts.mem.focus = true; paintDrop(); });
+  input.addEventListener("blur", () => { opts.mem.focus = false; setTimeout(() => { drop.hidden = true; }, 120); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { drop.hidden = true; input.blur(); }
+    if (e.key === "Enter") { drop.hidden = true; input.blur(); }
+  });
+  clr.addEventListener("click", () => {
+    input.value = ""; opts.mem.q = ""; clr.hidden = true;
+    if (opts.onType) opts.onType("");
+    drop.hidden = true; input.focus();
+  });
+  // a background refresh re-renders the page: put the cursor back where it was
+  if (opts.mem.focus) setTimeout(() => { input.focus(); const n = input.value.length; input.setSelectionRange(n, n); }, 0);
+  return box;
+}
+
+/* ---------- numbers for a PG / room ---------- */
+function bedState(bed) {
+  const ten = bedTenant(bed.id);
+  if (ten) return "occupied";
+  return bed.status === "maintenance" ? "repair" : "empty";
+}
+function bedStateLabel(s) {
+  return s === "occupied" ? pill("Occupied", "good") : s === "repair" ? pill("Under repair", "warn") : pill("Empty", "accent");
+}
+function placeStats(beds) {
+  const st = { beds: beds.length, occupied: 0, empty: 0, repair: 0, rentDue: 0, unpaid: 0, unpaidPeople: 0 };
+  const mk = thisMonth();
+  beds.forEach((b) => {
+    const s = bedState(b);
+    st[s] += 1;
+    if (s === "occupied") {
+      const t = bedTenant(b.id);
+      const r = db.rent.find((x) => x.tenantId === t.id && x.month === mk);
+      const due = r ? Number(r.due) || 0 : bedRent(b);
+      const paid = r ? Number(r.paidAmount) || 0 : 0;
+      st.rentDue += due;
+      if (paid < due) { st.unpaid += due - paid; st.unpaidPeople += 1; }
+    }
+  });
+  return st;
+}
+function bedsOfProp(propId) {
+  const roomIds = roomsOfProp(propId).map((r) => r.id);
+  return db.beds.filter((b) => roomIds.indexOf(b.roomId) >= 0);
+}
+function rentRange(beds) {
+  const vals = beds.map(bedRent).filter((n) => n > 0);
+  if (!vals.length) return "rent not set";
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  return lo === hi ? fmtINR(lo) + " a bed" : fmtINR(lo) + "–" + fmtINR(hi) + " a bed";
+}
+function bedName(bed) {
+  if (!bed) return "—";
+  const room = byId("rooms", bed.roomId);
+  const prop = room ? byId("properties", room.propId) : null;
+  return (prop ? prop.name + " › " : "") + (room ? room.name + " › " : "") + "Bed " + bed.label;
+}
+function tenantPlace(t) {
+  const bed = t && t.bedId ? byId("beds", t.bedId) : null;
+  const room = bed ? byId("rooms", bed.roomId) : null;
+  const prop = room ? byId("properties", room.propId) : null;
+  return { bed, room, prop };
+}
+
+/* Search across everything the user can see: PGs, rooms, tenants. */
+function suggestEverywhere(q, propId) {
+  const out = [];
+  db.properties.forEach((p) => {
+    if (propId && p.id !== propId) return;
+    if (!propId && matches(q, p.name, p.address)) out.push({ label: p.name, sub: "PG · " + (p.address || roomsOfProp(p.id).length + " rooms"), href: "#/properties/" + p.id });
+  });
+  db.rooms.forEach((r) => {
+    if (propId && r.propId !== propId) return;
+    if (matches(q, r.name)) out.push({ label: r.name, sub: "Room · " + displayName("properties", r.propId), href: "#/properties/" + r.propId + "/" + r.id });
+  });
+  activeTenants().forEach((t) => {
+    const pl = tenantPlace(t);
+    if (propId && (!pl.prop || pl.prop.id !== propId)) return;
+    if (matches(q, t.name, t.phone)) out.push({ label: t.name, sub: "Tenant · " + (pl.bed ? bedName(pl.bed) : "no bed"), href: "#/tenants/" + t.id });
+  });
+  return out;
+}
+
+/* =========================================================
+   1. PG list
+   ========================================================= */
+Views.properties = (root, args) => {
+  if (args && args[0]) {
+    const prop = byId("properties", args[0]);
+    if (!prop) { root.appendChild(h('<div class="card"><div class="empty">This PG was not found. <a href="#/properties">Back to all PGs</a></div></div>')); return; }
+    if (args[1]) return roomPage(root, prop, args[1]);
+    return propPage(root, prop);
+  }
+  const mem = pageMem("props", { sort: "name" });
+  const wrap = h("<div></div>");
+  const head = h('<div class="card pagehead"><div class="titlerow"><h2>My PGs</h2></div>' +
+    '<p class="sub">Tap a PG to see its rooms and beds.</p></div>');
+  if (isOwner()) {
+    const add = h('<button class="btn primary">+ Add PG</button>');
+    add.addEventListener("click", () => propForm(null, () => render()));
+    head.querySelector(".titlerow").appendChild(add);
+  }
+  wrap.appendChild(head);
+
+  if (!db.properties.length) {
+    wrap.appendChild(h('<div class="card"><div class="empty">No PGs yet.' + (isOwner() ? " Tap “+ Add PG” to add your first one." : " Ask the owner to give you access to a PG.") + "</div></div>"));
+    root.appendChild(wrap);
+    return;
+  }
+
+  // totals strip — every number opens the list behind it
+  const all = placeStats(db.beds);
+  wrap.appendChild(statStrip([
+    { v: db.properties.length, k: "PGs" },
+    { v: all.empty, k: "Empty beds", cls: all.empty ? "warn" : "", href: "#/properties", onClick: () => { mem.sort = "empty"; render(); } },
+    { v: all.occupied, k: "Tenants", href: "#/tenants" },
+    { v: fmtINR(all.unpaid), k: "Rent not paid", cls: all.unpaid ? "bad" : "good", href: "#/rent" },
+  ]));
+
+  const tools = h('<div class="card tools"></div>');
+  const list = h('<div class="card list"></div>');
+  tools.appendChild(searchBox({
+    mem, placeholder: "Search PG, room or tenant",
+    suggest: (q) => suggestEverywhere(q),
+    onType: () => paint(),
+  }));
+  const sortSel = h('<label class="sortline">Sort <select aria-label="Sort PGs">' +
+    '<option value="name">Name A–Z</option><option value="empty">Most empty beds</option>' +
+    '<option value="beds">Most beds</option><option value="rooms">Most rooms</option>' +
+    '<option value="unpaid">Most rent not paid</option></select></label>');
+  const sel = sortSel.querySelector("select");
+  sel.value = mem.sort;
+  sel.addEventListener("change", () => { mem.sort = sel.value; paint(); });
+  tools.appendChild(sortSel);
+  wrap.appendChild(tools);
+  wrap.appendChild(list);
+
+  function paint() {
+    list.innerHTML = "";
+    const rows = db.properties.map((p) => ({ p, rooms: roomsOfProp(p.id).length, st: placeStats(bedsOfProp(p.id)) }))
+      .filter((x) => matches(mem.q, x.p.name, x.p.address) ||
+        roomsOfProp(x.p.id).some((r) => matches(mem.q, r.name)) ||
+        activeTenants().some((t) => { const pl = tenantPlace(t); return pl.prop && pl.prop.id === x.p.id && matches(mem.q, t.name, t.phone); }));
+    const by = {
+      name: (a, b) => a.p.name.localeCompare(b.p.name),
+      empty: (a, b) => b.st.empty - a.st.empty || a.p.name.localeCompare(b.p.name),
+      beds: (a, b) => b.st.beds - a.st.beds || a.p.name.localeCompare(b.p.name),
+      rooms: (a, b) => b.rooms - a.rooms || a.p.name.localeCompare(b.p.name),
+      unpaid: (a, b) => b.st.unpaid - a.st.unpaid || a.p.name.localeCompare(b.p.name),
+    }[mem.sort] || (() => 0);
+    rows.sort(by);
+    list.appendChild(h('<div class="count">' + rows.length + (rows.length === 1 ? " PG" : " PGs") + (mem.q ? (rows.length === 1 ? " matches" : " match") + " “" + esc(mem.q) + "”" : "") + "</div>"));
+    if (!rows.length) list.appendChild(h('<div class="empty">No PG matches “' + esc(mem.q) + '”.</div>'));
+    rows.forEach(({ p, rooms, st }) => {
+      const open = !!mem.open[p.id];
+      const row = h('<div class="prow' + (open ? " open" : "") + '">' +
+        '<a class="main" href="#/properties/' + esc(p.id) + '">' +
+        '<span class="t">' + esc(p.name) + "</span>" +
+        '<span class="d">' + rooms + " rooms · " + st.beds + " beds · " +
+        (st.empty ? '<b class="warntext">' + st.empty + " empty</b>" : "Full") + "</span></a>" +
+        '<button type="button" class="more" aria-expanded="' + open + '" aria-label="Show details of ' + esc(p.name) + '">▼</button>' +
+        '<div class="details"' + (open ? "" : " hidden") + "></div></div>");
+      const det = row.querySelector(".details");
+      if (open) det.appendChild(propDetails(p, rooms, st));
+      row.querySelector(".more").addEventListener("click", () => { mem.open[p.id] = !open; paint(); });
+      list.appendChild(row);
+    });
+  }
+  paint();
+  root.appendChild(wrap);
+};
+
+function statStrip(items) {
+  const strip = h('<div class="statstrip"></div>');
+  items.forEach((it) => {
+    const el = h('<a class="sbox ' + (it.cls || "") + '" href="' + esc(it.href || "javascript:void 0") + '"><span class="v">' + esc(String(it.v)) + '</span><span class="k">' + esc(it.k) + "</span></a>");
+    if (it.onClick) el.addEventListener("click", (e) => { e.preventDefault(); it.onClick(); });
+    if (!it.href && !it.onClick) el.classList.add("static");
+    strip.appendChild(el);
+  });
+  return strip;
+}
+
+function propDetails(p, rooms, st) {
+  const el = h('<div><div class="kv">' +
+    "<div><span>Address</span><b>" + esc(p.address || "—") + "</b></div>" +
+    "<div><span>Rooms</span><b>" + rooms + "</b></div>" +
+    "<div><span>Beds</span><b>" + st.beds + " (" + st.occupied + " occupied, " + st.empty + " empty" + (st.repair ? ", " + st.repair + " under repair" : "") + ")</b></div>" +
+    "<div><span>Rent this month</span><b>" + fmtINR(st.rentDue - st.unpaid) + " paid of " + fmtINR(st.rentDue) + "</b></div>" +
+    "<div><span>Not paid yet</span><b class=\"" + (st.unpaid ? "badtext" : "goodtext") + '">' + (st.unpaid ? fmtINR(st.unpaid) + " · " + st.unpaidPeople + (st.unpaidPeople === 1 ? " person" : " people") : "Everyone paid") + "</b></div>" +
+    '</div><a class="btn primary small" href="#/properties/' + esc(p.id) + '">Open ' + esc(p.name) + " ›</a></div>");
+  return el;
+}
+
+/* =========================================================
+   2. One PG → its rooms
+   ========================================================= */
+function propPage(root, prop) {
+  const mem = pageMem("prop:" + prop.id);
+  const wrap = h("<div></div>");
+  wrap.appendChild(crumbs([["My PGs", "#/properties"], [prop.name]]));
+  const rooms = roomsOfProp(prop.id);
+  const st = placeStats(bedsOfProp(prop.id));
+  const head = h('<div class="card pagehead"><div class="titlerow"><h2>' + esc(prop.name) + '</h2></div>' +
+    '<p class="sub">' + esc(prop.address || "") + "</p>" +
+    '<div class="actions"></div></div>');
+  const acts = head.querySelector(".actions");
+  const addRoom = h('<button class="btn primary">+ Add room</button>');
+  addRoom.addEventListener("click", () => roomForm(null, () => render(), prop.id));
+  acts.appendChild(addRoom);
+  if (st.empty) {
+    const addT = h('<button class="btn">+ Add tenant</button>');
+    addT.addEventListener("click", () => addTenantForm({ propId: prop.id }));
+    acts.appendChild(addT);
+  }
+  if (isOwner()) {
+    const ed = h('<button class="btn">Edit PG</button>');
+    ed.addEventListener("click", () => propForm(prop, () => render()));
+    acts.appendChild(ed);
+  }
+  const hist = h('<button class="btn">History</button>');
+  hist.addEventListener("click", () => showHistory("properties", prop.id));
+  acts.appendChild(hist);
+  wrap.appendChild(head);
+
+  wrap.appendChild(statStrip([
+    { v: rooms.length, k: "Rooms" },
+    { v: st.empty, k: "Empty beds", cls: st.empty ? "warn" : "", onClick: () => { mem.filter = "hasEmpty"; paint(); } },
+    { v: st.occupied, k: "Tenants", onClick: () => { mem.filter = "all"; paint(); } },
+    { v: fmtINR(st.unpaid), k: "Rent not paid", cls: st.unpaid ? "bad" : "good", href: "#/rent" },
+  ]));
+
+  const tools = h('<div class="card tools"></div>');
+  const list = h('<div class="card list"></div>');
+  tools.appendChild(searchBox({
+    mem, placeholder: "Search room or tenant in " + prop.name,
+    suggest: (q) => suggestEverywhere(q, prop.id),
+    onType: () => paint(),
+  }));
+  const chipsHolder = h("<div></div>");
+  tools.appendChild(chipsHolder);
+  wrap.appendChild(tools);
+  wrap.appendChild(list);
+
+  function paint() {
+    const data = rooms.map((r) => ({ r, beds: bedsOfRoom(r.id) })).map((x) => Object.assign(x, { st: placeStats(x.beds) }));
+    const counts = { all: data.length, hasEmpty: data.filter((x) => x.st.empty).length, full: data.filter((x) => !x.st.empty && x.st.beds).length };
+    chipsHolder.innerHTML = "";
+    chipsHolder.appendChild(chipRow([
+      { id: "all", label: "All rooms", count: counts.all },
+      { id: "hasEmpty", label: "Has empty bed", count: counts.hasEmpty },
+      { id: "full", label: "Full", count: counts.full },
+    ], mem.filter, (id) => { mem.filter = id; paint(); }));
+    list.innerHTML = "";
+    const rows = data.filter((x) =>
+      (mem.filter === "all" || (mem.filter === "hasEmpty" ? x.st.empty > 0 : (!x.st.empty && x.st.beds))) &&
+      (matches(mem.q, x.r.name) || x.beds.some((b) => { const t = bedTenant(b.id); return matches(mem.q, "bed" + b.label) || (t && matches(mem.q, t.name, t.phone)); })))
+      .sort((a, b) => a.r.name.localeCompare(b.r.name, undefined, { numeric: true }));
+    if (!rooms.length) {
+      const e = h('<div class="empty">No rooms yet in ' + esc(prop.name) + '.<br><button class="btn primary" style="margin-top:8px">+ Add the first room</button></div>');
+      e.querySelector("button").addEventListener("click", () => roomForm(null, () => render(), prop.id));
+      list.appendChild(e);
+      return;
+    }
+    if (!rows.length) list.appendChild(h('<div class="empty">No room matches. Try clearing the search or picking “All rooms”.</div>'));
+    rows.forEach(({ r, beds, st: rs }) => {
+      const names = beds.map((b) => bedTenant(b.id)).filter(Boolean).map((t) => t.name.split(" ")[0]);
+      list.appendChild(h('<a class="rowlink" href="#/properties/' + esc(prop.id) + "/" + esc(r.id) + '">' +
+        '<span class="grow"><span class="t">' + esc(r.name) + "</span>" +
+        '<span class="d">' + rs.beds + (rs.beds === 1 ? " bed" : " beds") + " · " +
+        (rs.empty ? '<b class="warntext">' + rs.empty + " empty</b>" : (rs.beds ? "Full" : "no beds yet")) +
+        (rs.repair ? " · " + rs.repair + " under repair" : "") + " · " + esc(rentRange(beds)) + "</span>" +
+        (names.length ? '<span class="d">' + esc(names.join(", ")) + "</span>" : "") +
+        '</span><span class="chev" aria-hidden="true">›</span></a>'));
+    });
+  }
+  paint();
+  root.appendChild(wrap);
+}
+
+/* =========================================================
+   3. One room → its beds
+   ========================================================= */
+function roomPage(root, prop, roomId) {
+  const room = byId("rooms", roomId);
+  if (!room || room.propId !== prop.id) {
+    root.appendChild(h('<div class="card"><div class="empty">This room was not found. <a href="#/properties/' + esc(prop.id) + '">Back to ' + esc(prop.name) + "</a></div></div>"));
+    return;
+  }
+  const mem = pageMem("room:" + room.id);
+  const wrap = h("<div></div>");
+  wrap.appendChild(crumbs([["My PGs", "#/properties"], [prop.name, "#/properties/" + prop.id], [room.name]]));
+  const beds = bedsOfRoom(room.id).slice().sort((a, b) => String(a.label).localeCompare(String(b.label), undefined, { numeric: true }));
+  const st = placeStats(beds);
+  const head = h('<div class="card pagehead"><div class="titlerow"><h2>' + esc(room.name) + '</h2></div>' +
+    '<p class="sub">' + esc(prop.name) + " · " + beds.length + (beds.length === 1 ? " bed" : " beds") + " · " + esc(rentRange(beds)) + "</p>" +
+    '<div class="actions"></div></div>');
+  const acts = head.querySelector(".actions");
+  const addBed = h('<button class="btn primary">+ Add bed</button>');
+  addBed.addEventListener("click", () => bedForm(null, () => render(), room.id));
+  acts.appendChild(addBed);
+  const ed = h('<button class="btn">Edit room</button>');
+  ed.addEventListener("click", () => roomForm(room, () => render(), prop.id));
+  acts.appendChild(ed);
+  const hist = h('<button class="btn">History</button>');
+  hist.addEventListener("click", () => showHistory("rooms", room.id));
+  acts.appendChild(hist);
+  wrap.appendChild(head);
+
+  const tools = h('<div class="card tools"></div>');
+  const list = h('<div class="bedgrid"></div>');
+  if (beds.length > 4) {
+    tools.appendChild(searchBox({
+      mem, placeholder: "Search bed or tenant",
+      suggest: (q) => beds.filter((b) => { const t = bedTenant(b.id); return matches(q, "bed" + b.label, b.label) || (t && matches(q, t.name, t.phone)); })
+        .map((b) => { const t = bedTenant(b.id); return t ? { label: t.name, sub: "Bed " + b.label, href: "#/tenants/" + t.id } : { label: "Bed " + b.label, sub: bedState(b) === "repair" ? "Under repair" : "Empty", href: "#/properties/" + prop.id + "/" + room.id }; }),
+      onType: () => paint(),
+    }));
+  }
+  const chipsHolder = h("<div></div>");
+  tools.appendChild(chipsHolder);
+  wrap.appendChild(tools);
+  wrap.appendChild(list);
+
+  function paint() {
+    chipsHolder.innerHTML = "";
+    chipsHolder.appendChild(chipRow([
+      { id: "all", label: "All", count: st.beds },
+      { id: "empty", label: "Empty", count: st.empty },
+      { id: "occupied", label: "Occupied", count: st.occupied },
+    ].concat(st.repair ? [{ id: "repair", label: "Under repair", count: st.repair }] : []), mem.filter, (id) => { mem.filter = id; paint(); }));
+    list.innerHTML = "";
+    if (!beds.length) {
+      const e = h('<div class="card"><div class="empty">No beds in ' + esc(room.name) + ' yet.<br><button class="btn primary" style="margin-top:8px">+ Add the first bed</button></div></div>');
+      e.querySelector("button").addEventListener("click", () => bedForm(null, () => render(), room.id));
+      list.appendChild(e);
+      return;
+    }
+    const shown = beds.filter((b) => (mem.filter === "all" || bedState(b) === mem.filter) &&
+      (matches(mem.q, "bed" + b.label, b.label) || (bedTenant(b.id) && matches(mem.q, bedTenant(b.id).name, bedTenant(b.id).phone))));
+    if (!shown.length) list.appendChild(h('<div class="card"><div class="empty">No bed matches this filter.</div></div>'));
+    shown.forEach((bed) => list.appendChild(bedCard(bed, prop, room)));
+  }
+  paint();
+  root.appendChild(wrap);
+}
+
+function bedCard(bed, prop, room) {
+  const s = bedState(bed);
+  const t = bedTenant(bed.id);
+  const card = h('<div class="card bedcard st-' + s + '">' +
+    '<div class="top"><span class="bl">Bed ' + esc(bed.label) + "</span>" + bedStateLabel(s) + "</div>" +
+    '<div class="rent">' + fmtINR(bedRent(bed)) + " <small>a month</small></div>" +
+    '<div class="who"></div><div class="actions"></div></div>');
+  const who = card.querySelector(".who");
+  const acts = card.querySelector(".actions");
+  if (t) {
+    const pl = db.rent.find((x) => x.tenantId === t.id && x.month === thisMonth());
+    const paid = pl && (pl.status === "paid" || Number(pl.paidAmount) >= Number(pl.due));
+    who.appendChild(h('<a class="person" href="#/tenants/' + esc(t.id) + '">' + avatar(t, 36) +
+      '<span><span class="t">' + esc(t.name) + '</span><span class="d">' + (paid ? "Rent paid" : "Rent not paid") + " · since " + fmtDate(t.joinedOn) + "</span></span></a>"));
+  } else if (s === "empty") {
+    const b = h('<button class="btn primary small">+ Add tenant here</button>');
+    b.addEventListener("click", () => addTenantForm({ propId: prop.id, bedId: bed.id }));
+    acts.appendChild(b);
+  }
+  const mk = (label, fn) => { const b = h('<button class="btn small">' + label + "</button>"); b.addEventListener("click", fn); acts.appendChild(b); };
+  mk("Edit", () => bedForm(bed, () => render(), room.id));
+  if (!t) {
+    mk(s === "repair" ? "Ready again" : "Under repair", () => {
+      const next = s === "repair" ? "vacant" : "maintenance";
+      save("beds", Object.assign({}, bed, { status: next }), "update", "Bed " + bed.label + (next === "maintenance" ? " marked under repair" : " ready again"));
+      render();
+    });
+  }
+  mk("History", () => showHistory("beds", bed.id));
+  return card;
+}
+
+/* ---------- forms: PG, room, bed (rent lives on the bed only) ---------- */
+function propForm(p, done) {
+  openForm(p ? "Edit PG" : "Add PG",
+    [{ key: "name", label: "PG name", required: true, placeholder: "e.g. Sunrise PG" }, { key: "address", label: "Address", type: "textarea" }],
+    p || {}, (v) => {
+      if (p) save("properties", Object.assign({}, p, v), "update", "PG updated: " + v.name);
+      else { const rec = Object.assign({ id: uid("prop") }, v); save("properties", rec, "create", "PG added: " + v.name); }
+      closeModal(); done();
+    }, p ? "Save PG" : "Add PG");
+}
+function roomForm(room, done, propId) {
+  const fixedProp = propId || (room && room.propId);
+  const fields = fixedProp ? [] : [
+    { key: "propId", label: "PG", type: "select", required: true, options: db.properties.map((p) => ({ value: p.id, label: p.name })) },
+  ];
+  fields.push({ key: "name", label: "Room name or number", required: true, placeholder: "e.g. Room 101" });
+  openForm(room ? "Edit room" : "Add room" + (fixedProp ? " to " + displayName("properties", fixedProp) : ""), fields, room || {}, (v) => {
+    if (fixedProp) v.propId = fixedProp;
+    if (room) save("rooms", Object.assign({}, room, v), "update", "Room updated: " + v.name);
+    else { const rec = Object.assign({ id: uid("room"), rent: 0 }, v); save("rooms", rec, "create", "Room added: " + v.name); }
+    closeModal(); done();
+  }, room ? "Save room" : "Add room");
+}
+function bedForm(bed, done, roomId) {
+  const fixedRoom = roomId || (bed && bed.roomId);
+  const siblings = fixedRoom ? bedsOfRoom(fixedRoom) : [];
+  const suggestRent = bed ? bedRent(bed) : (siblings.length ? bedRent(siblings[siblings.length - 1]) : "");
+  const nextLabel = bed ? bed.label : String.fromCharCode(65 + siblings.length); // A, B, C…
+  const fields = fixedRoom ? [] : [
+    { key: "roomId", label: "Room", type: "select", required: true, options: db.rooms.map((r) => ({ value: r.id, label: displayName("properties", r.propId) + " › " + r.name })) },
+  ];
+  fields.push({ key: "label", label: "Bed name", required: true, placeholder: "e.g. A", value: nextLabel });
+  fields.push({ key: "rent", label: "Rent a month (₹)", type: "number", required: true, value: suggestRent, small: "each bed can have its own rent" });
+  openForm(bed ? "Edit bed" : "Add bed" + (fixedRoom ? " to " + displayName("rooms", fixedRoom) : ""), fields, bed ? Object.assign({}, bed, { rent: bedRent(bed) }) : {}, (v) => {
+    if (fixedRoom) v.roomId = fixedRoom;
+    v.rent = Number(v.rent);
+    if (!(v.rent > 0)) { toast("Enter the rent for this bed."); return; }
+    v.status = bed ? bed.status : "vacant";
+    if (bed) save("beds", Object.assign({}, bed, v), "update", "Bed updated: " + v.label + " · " + fmtINR(v.rent));
+    else { const rec = Object.assign({ id: uid("bed") }, v); save("beds", rec, "create", "Bed added: " + v.label + " · " + fmtINR(v.rent)); }
+    closeModal(); done();
+  }, bed ? "Save bed" : "Add bed");
+}
+
+/* =========================================================
+   Add tenant: PG first, then only that PG's empty beds
+   ========================================================= */
+function emptyBedsOf(propId) {
+  return bedsOfProp(propId).filter((b) => bedState(b) === "empty")
+    .sort((a, b) => {
+      const ra = displayName("rooms", a.roomId), rb = displayName("rooms", b.roomId);
+      return ra.localeCompare(rb, undefined, { numeric: true }) || String(a.label).localeCompare(String(b.label), undefined, { numeric: true });
+    });
+}
+function bedOptions(propId) {
+  return emptyBedsOf(propId).map((b) => ({ value: b.id, label: displayName("rooms", b.roomId) + " · Bed " + b.label + " · " + fmtINR(bedRent(b)) }));
+}
+function propsWithEmptyBeds() {
+  return db.properties.filter((p) => emptyBedsOf(p.id).length);
+}
+
+/* opts: { propId, bedId, booking } — booking pre-fills name/phone and marks it moved in. */
+function addTenantForm(opts) {
+  opts = opts || {};
+  const props = propsWithEmptyBeds();
+  if (!props.length) { toast("No empty beds. Add a bed first, or check out a tenant."); return; }
+  let propId = opts.propId && emptyBedsOf(opts.propId).length ? opts.propId : props[0].id;
+  if (opts.bedId) { const b = byId("beds", opts.bedId); const r = b && byId("rooms", b.roomId); if (r) propId = r.propId; }
+  const b = opts.booking;
+  const fields = [
+    { key: "propId", label: "PG", type: "select", required: true, options: props.map((p) => ({ value: p.id, label: p.name + " (" + emptyBedsOf(p.id).length + " empty)" })) },
+    { key: "bedId", label: "Bed", type: "select", required: true, options: bedOptions(propId) },
+    { key: "name", label: "Full name", required: true, placeholder: "As on Aadhaar" },
+    { key: "phone", label: "Mobile number", type: "tel", required: true, placeholder: "10 digits" },
+    { key: "joinedOn", label: "Moving in on", type: "date", value: todayISO(), required: true },
+    { key: "notes", label: "Notes (optional)", type: "textarea" },
+  ];
+  const initial = { propId, bedId: opts.bedId || "", name: b ? b.name : "", phone: b ? b.phone : "" };
+  const box = openForm(b ? "Add " + b.name + " as tenant" : "Add tenant", fields, initial, (v) => {
+    const phone = String(v.phone).replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+    if (phone.length !== 10) { toast("Mobile number must be 10 digits."); return; }
+    const bed = byId("beds", v.bedId);
+    if (!bed || bedState(bed) !== "empty") { toast("That bed is no longer empty — pick another."); return; }
+    const t = {
+      id: uid("ten"), name: v.name.trim(), phone, bedId: v.bedId, joinedOn: v.joinedOn, notes: v.notes || (b ? "Added from booking" : ""),
+      status: "active", aadhaarStatus: "pending", policeStatus: "pending", aadhaarRef: "", policeRef: "",
+    };
+    const steps = [
+      { label: "Tenant created", run: () => save("tenants", t, "create", "Tenant added: " + t.name + " · " + bedName(bed)) },
+      { label: "Bed " + bed.label + " occupied", run: () => save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + t.name) },
+    ];
+    if (b) steps.push({ label: "Booking marked moved-in", run: () => save("bookings", Object.assign({}, b, { status: "moved-in" }), "update", "Booking converted to tenant: " + b.name) });
+    runFlow("Add " + t.name, steps, () => {
+      closeModal();
+      toast(t.name + " added to " + bedName(bed) + ". Next: check Aadhaar.");
+      location.hash = "#/tenants/" + t.id;
+      render();
+    });
+  }, "Add tenant");
+  const propSel = box.querySelector('[name="propId"]');
+  const bedSel = box.querySelector('[name="bedId"]');
+  const fillBeds = () => {
+    bedSel.innerHTML = "";
+    bedOptions(propSel.value).forEach((o) => bedSel.appendChild(h('<option value="' + esc(o.value) + '">' + esc(o.label) + "</option>")));
+  };
+  propSel.addEventListener("change", fillBeds);
+  if (opts.bedId) bedSel.value = opts.bedId;
+  // one PG only: show it as fixed text, not a choice
+  if (props.length === 1) propSel.closest(".field").querySelector("label").insertAdjacentHTML("beforeend", " <small>(your only PG with empty beds)</small>");
+}
+
+/* =========================================================
+   Tenants: searchable list + profile page
+   ========================================================= */
+Views.tenants = (root, args) => {
+  if (args && args[0]) return tenantProfile(root, args[0]);
+  const mem = pageMem("tenants", { filter: "active" });
+  const wrap = h("<div></div>");
+  const head = h('<div class="card pagehead"><div class="titlerow"><h2>Tenants</h2></div><p class="sub">Tap a name to open the full profile.</p></div>');
+  const add = h('<button class="btn primary" id="addT">+ Add tenant</button>');
+  add.addEventListener("click", () => addTenantForm({}));
+  head.querySelector(".titlerow").appendChild(add);
+  wrap.appendChild(head);
+
+  const active = db.tenants.filter((t) => t.status === "active");
+  const unverified = active.filter((t) => t.aadhaarStatus !== "verified" || t.policeStatus !== "verified");
+  const mk = thisMonth();
+  const unpaid = active.filter((t) => { const r = db.rent.find((x) => x.tenantId === t.id && x.month === mk); return !r || Number(r.paidAmount) < Number(r.due); });
+  const tools = h('<div class="card tools"></div>');
+  const list = h('<div class="card list"></div>');
+  tools.appendChild(searchBox({
+    mem, placeholder: "Search name, phone, PG or room",
+    suggest: (q) => db.tenants.filter((t) => { const pl = tenantPlace(t); return matches(q, t.name, t.phone, pl.prop && pl.prop.name, pl.room && pl.room.name); })
+      .map((t) => ({ label: t.name, sub: (t.status === "active" ? "" : "Moved out · ") + (tenantPlace(t).bed ? bedName(tenantPlace(t).bed) : t.phone), href: "#/tenants/" + t.id })),
+    onType: () => paint(),
+  }));
+  const chipsHolder = h("<div></div>");
+  tools.appendChild(chipsHolder);
+  wrap.appendChild(tools);
+  wrap.appendChild(list);
+
+  function paint() {
+    chipsHolder.innerHTML = "";
+    chipsHolder.appendChild(chipRow([
+      { id: "active", label: "Staying now", count: active.length },
+      { id: "unpaid", label: "Rent not paid", count: unpaid.length },
+      { id: "unverified", label: "Not verified", count: unverified.length },
+      { id: "left", label: "Moved out", count: db.tenants.length - active.length },
+    ], mem.filter, (id) => { mem.filter = id; paint(); }));
+    const pool = { active, unpaid, unverified, left: db.tenants.filter((t) => t.status !== "active") }[mem.filter] || active;
+    const rows = pool.filter((t) => { const pl = tenantPlace(t); return matches(mem.q, t.name, t.phone, pl.prop && pl.prop.name, pl.room && pl.room.name); })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    list.innerHTML = "";
+    if (!db.tenants.length) {
+      list.appendChild(h('<div class="empty">No tenants yet. Tap “+ Add tenant” when someone moves in.</div>'));
+      return;
+    }
+    if (!rows.length) list.appendChild(h('<div class="empty">Nobody here' + (mem.q ? " matches “" + esc(mem.q) + "”" : "") + ".</div>"));
+    rows.forEach((t) => {
+      const pl = tenantPlace(t);
+      const ok = t.aadhaarStatus === "verified" && t.policeStatus === "verified";
+      list.appendChild(h('<a class="rowlink" href="#/tenants/' + esc(t.id) + '">' + avatar(t, 40) +
+        '<span class="grow"><span class="t">' + esc(t.name) + "</span>" +
+        '<span class="d">' + (pl.bed ? esc(bedName(pl.bed)) : "Moved out") + " · " + esc(t.phone || "") + "</span>" +
+        '<span class="d">' + (ok ? pill("Verified", "good") : pill("Not verified", "bad")) + "</span>" +
+        '</span><span class="chev" aria-hidden="true">›</span></a>'));
+    });
+  }
+  paint();
+  root.appendChild(wrap);
+};
+
+function tenantProfile(root, id) {
+  const t = byId("tenants", id);
+  if (!t) { root.appendChild(h('<div class="card"><div class="empty">Tenant not found. <a href="#/tenants">Back to tenants</a></div></div>')); return; }
+  const pl = tenantPlace(t);
+  const wrap = h("<div></div>");
+  wrap.appendChild(crumbs([["Tenants", "#/tenants"], [t.name]]));
+  const mk = thisMonth();
+  const r = db.rent.find((x) => x.tenantId === t.id && x.month === mk);
+  const due = r ? Number(r.due) : (pl.bed ? bedRent(pl.bed) : 0);
+  const paid = r ? Number(r.paidAmount) || 0 : 0;
+  const ag = db.agreements.filter((a) => a.tenantId === t.id).slice(-1)[0];
+  const card = h('<div class="card profile">' +
+    '<div class="phead">' + avatar(t, 72) + '<div class="grow"><h2>' + esc(t.name) + "</h2>" +
+    '<div class="d">' + (t.status === "active" ? pill("Staying now", "good") : pill("Moved out", "mute")) + "</div>" +
+    '<div class="d"><a href="tel:' + esc(t.phone) + '">📞 ' + esc(t.phone || "—") + "</a></div></div></div>" +
+    '<div class="kv">' +
+    "<div><span>PG</span><b>" + (pl.prop ? '<a href="#/properties/' + esc(pl.prop.id) + '">' + esc(pl.prop.name) + "</a>" : "—") + "</b></div>" +
+    "<div><span>Room / bed</span><b>" + (pl.room ? '<a href="#/properties/' + esc(pl.prop.id) + "/" + esc(pl.room.id) + '">' + esc(pl.room.name) + " · Bed " + esc(pl.bed.label) + "</a>" : "—") + "</b></div>" +
+    "<div><span>Staying since</span><b>" + fmtDate(t.joinedOn) + "</b></div>" +
+    "<div><span>Rent " + esc(fmtMonth(mk)) + "</span><b class=\"" + (paid >= due ? "goodtext" : "badtext") + '">' + (paid >= due ? "Paid " + fmtINR(paid) : "Not paid · " + fmtINR(due - paid) + " due") + ' · <a href="#/rent">open rent</a></b></div>' +
+    "<div><span>Aadhaar</span><b>" + verifPill(t.aadhaarStatus) + (t.aadhaarRef ? " " + esc(t.aadhaarRef) : "") + "</b></div>" +
+    "<div><span>Police verification</span><b>" + verifPill(t.policeStatus) + (t.policeRef ? " " + esc(t.policeRef) : "") + "</b></div>" +
+    "<div><span>Agreement</span><b>" + (ag ? pill("Signed", "good") : pill("Not signed", "warn")) + "</b></div>" +
+    (t.notes ? "<div><span>Notes</span><b>" + esc(t.notes) + "</b></div>" : "") +
+    '</div><div class="actions"></div></div>');
+  const acts = card.querySelector(".actions");
+  const btn = (label, fn, cls) => { const b = h('<button class="btn ' + (cls || "") + '">' + label + "</button>"); b.addEventListener("click", fn); acts.appendChild(b); };
+  btn("Verification", () => verifyForm(t, () => render()), t.aadhaarStatus === "verified" && t.policeStatus === "verified" ? "" : "primary");
+  btn(ag ? "View agreement" : "Make agreement", () => agreementForm(t, ag, () => render()));
+  btn("Edit details", () => tenantForm(t, () => render()));
+  btn("History", () => showHistory("tenants", t.id));
+  if (t.status === "active") btn("Check out", () => checkOut(t, () => render()), "danger");
+  wrap.appendChild(card);
+  root.appendChild(wrap);
+}

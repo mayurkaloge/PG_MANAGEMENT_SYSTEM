@@ -57,18 +57,18 @@ test("the owner moves a tenant into a vacant bed end-to-end (the manager is deni
   flow.step("owner sign-in — the move-in runs as owner: the manager's insert is denied by tenants_write_staff (RLS bug, see header)");
 
   await page.locator('#tabs button[data-tab="tenants"]').click();
-  await page.getByRole("button", { name: "Move in a tenant" }).click();
+  await page.locator("#addT").click();
+  await page.selectOption('select[name="propId"]', tw.property.id);
   await page.fill('input[name="name"]', e2eName());
   await page.fill('input[name="phone"]', e2ePhone());
   await page.selectOption('select[name="bedId"]', tw.property.beds.bed2A);
   await page.fill('input[name="joinedOn"]', new Date().toISOString().slice(0, 10));
-  await page.getByRole("button", { name: "Save" }).click();
-  flow.step("fill move-in form: " + e2eName() + " → Room 2A");
+  await page.locator('button[form="pgm-form"]').click();
+  flow.step("fill add-tenant form: " + e2eName() + " → Room 2A");
 
-  /* the tenants-view move-in form closes and re-renders — the new card in
-     the list is the success surface (no toast on this path) */
+  /* the add-tenant form closes and opens the new tenant's profile page */
   await expect(page.locator("#view")).toContainText(e2eName());
-  flow.step("UI: tenant card appears in the tenants list");
+  flow.step("UI: the new tenant's profile opens");
 
   /* row state via twin DB query (service role) — the spec's AC */
   const created = await api.select("tenants", { phone: "eq." + e2ePhone() });
@@ -98,10 +98,11 @@ test("the owner moves a tenant into a vacant bed end-to-end (the manager is deni
   flow.step("DB denied the manager's tenant insert (RLS): " + (denied.status || ""));
 
   /* the UI must stop offering the now-occupied bed */
-  await page.getByRole("button", { name: "Move in a tenant" }).click();
-  const offered = await page.locator('select[name="bedId"] option').allInnerTexts();
-  flow.step("vacant-bed dropdown now: " + offered.join(", "));
-  expect(offered.join(" ")).not.toMatch(/2A/);
+  await page.goto(page.url().replace(/#.*$/, "#/tenants"));
+  await page.locator("#addT").click();
+  const offered = await page.locator('select[name="bedId"] option').evaluateAll((os) => os.map((o) => o.value + " " + o.textContent));
+  flow.step("empty-bed dropdown now: " + offered.join(", "));
+  expect(offered.join(" ")).not.toContain(tw.property.beds.bed2A);
   await flow.finish();
 });
 

@@ -192,6 +192,8 @@ function verifPill(v) {
    is the same data the tests check. */
 const ROUTES = window.PGM_ROUTES;
 let currentTab = "dash";
+let lastPageKey = "";
+const scrollMem = {};
 let signedIn = false;
 /* auth.js flips this once the profile is confirmed; render() gates on it. */
 function setSignedIn(v) { signedIn = !!v; }
@@ -241,6 +243,13 @@ function render() {
     try { window.__pgmViewCleanup(); } catch (err) { console.error("view cleanup:", err); }
     window.__pgmViewCleanup = null;
   }
+  /* Remember the scroll position of each page: Back lands where you were,
+     and a refresh of the same page keeps its place. */
+  const pageKey = location.hash || "#/dash";
+  const keepY = pageKey === lastPageKey ? window.scrollY : null;
+  if (lastPageKey && pageKey !== lastPageKey) scrollMem[lastPageKey] = window.scrollY;
+  lastPageKey = pageKey;
+  setTimeout(() => window.scrollTo(0, keepY != null ? keepY : (scrollMem[pageKey] || 0)), 0);
   view.innerHTML = "";
   const profile = api.cachedProfile();
   if (!signedIn || !profile) {
@@ -251,14 +260,16 @@ function render() {
     renderLogin(view);
     return;
   }
-  currentTab = (location.hash || "").replace(/^#\/?/, "") || "dash";
+  const parts = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  currentTab = parts[0] || "dash";
+  const routeArgs = parts.slice(1);
   renderNav();
   renderUserChip();
   if (!ROUTES.canAccess(profile.role, currentTab)) {
     notPermitted(view, currentTab);
   } else {
     const fn = Views[currentTab] || Views.dash;
-    fn(view);
+    fn(view, routeArgs);
     wireHistory(view);
   }
   document.title = db.settings.pgName + " · PG Manager";
@@ -270,108 +281,7 @@ function render() {
    and is where the per-role dashboards register (shared global lexical scope). */
 
 
-/* ---------- properties / rooms / beds ---------- */
-Views.properties = (root) => {
-  const wrap = h("<div></div>");
-  wrap.appendChild(h('<div class="card"><h2>Properties, rooms &amp; beds</h2>' +
-    '<p class="sub">Everything else (tenants, rent, meals) hangs off these beds.</p>' +
-    '<div class="actions" style="display:flex;gap:8px;flex-wrap:wrap">' +
-    '<button class="btn primary" id="addProp">+ Property</button>' +
-    '<button class="btn" id="addRoom">+ Room</button>' +
-    '<button class="btn" id="addBed">+ Bed</button>' +
-    "</div></div>"));
-
-  if (!db.properties.length) {
-    // OD-2 Deliverable C: the stale demo-data-loader copy is gone; the empty
-    // state opens the same add-property modal the header button uses.
-    wrap.appendChild(h('<div class="card"><div class="empty">No properties yet. Start with your first one — rooms, beds and tenants hang off it.<br>' +
-      '<button class="btn primary" id="emptyAddProp" style="margin-top:8px">+ Add your first property</button></div></div>'));
-    wrap.querySelector("#emptyAddProp").addEventListener("click", () => wrap.querySelector("#addProp").click());
-  }
-  db.properties.forEach((p) => {
-    const card = h('<div class="card"><h2>' + esc(p.name) + "</h2>" +
-      '<p class="sub">' + esc(p.address || "") + "</p><div class=\"proprooms\"></div>" +
-      '<div class="actions" style="display:flex;gap:8px;margin-top:6px">' +
-      '<button class="btn small editProp">Edit</button>' + historyBtn("properties", p.id) + "</div></div>");
-    const holder = card.querySelector(".proprooms");
-    roomsOfProp(p.id).forEach((room) => {
-      const beds = bedsOfRoom(room.id);
-      const rc = h('<div style="margin-bottom:10px"><b>' + esc(room.name) + '</b> <span class="mutetext">· ' + fmtINR(room.rent) + '/bed</span></div>');
-      const grid = h('<div class="grid3"></div>');
-      beds.forEach((bed) => {
-        const ten = tenantByBed(bed.id);
-        const cell = h(
-          '<div class="card" style="margin:0;padding:10px">' +
-          '<div style="font-weight:600">Bed ' + esc(bed.label) + "</div>" +
-          "<div>" + (ten ? pill(ten.name, "good") : (bed.status === "maintenance" ? pill("maintenance", "warn") : pill("vacant", "mute"))) + "</div>" +
-          '<div class="mutetext">' + fmtINR(bedRent(bed)) + "/mo</div>" +
-          '<div class="actions" style="margin-top:6px;justify-content:flex-start">' +
-          (bed.status === "maintenance"
-            ? '<button class="btn small bedfix">Reopen</button>'
-            : (ten ? "" : '<button class="btn small bedfix">' + (bed.status === "maintenance" ? "" : "Mark maintenance") + "</button>")) +
-          historyBtn("beds", bed.id) +
-          "</div></div>"
-        );
-        cell.querySelectorAll(".bedfix").forEach((btn) =>
-          btn.addEventListener("click", () => {
-            const next = bed.status === "maintenance" ? "vacant" : "maintenance";
-            save("beds", Object.assign({}, bed, { status: next }), "update", "Bed " + bed.label + (next === "maintenance" ? " marked maintenance" : " reopened"));
-            render();
-          })
-        );
-        grid.appendChild(cell);
-      });
-      rc.appendChild(grid);
-      holder.appendChild(rc);
-    });
-    const ep = card.querySelector(".editProp");
-    ep.addEventListener("click", () => propForm(p, () => render()));
-    card.querySelector("[data-hist]").addEventListener("click", () => showHistory("properties", p.id));
-    wrap.appendChild(card);
-  });
-
-  wrap.querySelector("#addProp").addEventListener("click", () => propForm(null, () => render()));
-  wrap.querySelector("#addRoom").addEventListener("click", () => roomForm(null, () => render()));
-  wrap.querySelector("#addBed").addEventListener("click", () => bedForm(null, () => render()));
-  root.appendChild(wrap);
-};
-
-function propForm(p, done) {
-  openForm(p ? "Edit property" : "Add property",
-    [{ key: "name", label: "Name", required: true }, { key: "address", label: "Address", type: "textarea" }],
-    p || {}, (v) => {
-      if (p) save("properties", Object.assign({}, p, v), "update", "Property updated: " + v.name);
-      else { const rec = Object.assign({ id: uid("prop") }, v); save("properties", rec, "create", "Property added: " + v.name); }
-      closeModal(); done();
-    });
-}
-function roomForm(room, done) {
-  const fields = [
-    { key: "propId", label: "Property", type: "select", required: true, options: db.properties.map((p) => ({ value: p.id, label: p.name })) },
-    { key: "name", label: "Room name", required: true, placeholder: "Room 101 · Ground" },
-    { key: "rent", label: "Rent per bed", type: "number", required: true },
-  ];
-  openForm(room ? "Edit room" : "Add room", fields, room || {}, (v) => {
-    v.rent = Number(v.rent);
-    if (room) save("rooms", Object.assign({}, room, v), "update", "Room updated: " + v.name);
-    else { const rec = Object.assign({ id: uid("room") }, v); save("rooms", rec, "create", "Room added: " + v.name); }
-    closeModal(); done();
-  });
-}
-function bedForm(bed, done) {
-  const fields = [
-    { key: "roomId", label: "Room", type: "select", required: true, options: db.rooms.map((r) => ({ value: r.id, label: r.name + " (" + displayName("properties", r.propId) + ")" })) },
-    { key: "label", label: "Bed label", required: true, placeholder: "e.g. 1C" },
-    { key: "rent", label: "Rent per month", type: "number", small: "leave blank to use the room rate" },
-  ];
-  openForm(bed ? "Edit bed" : "Add bed", fields, bed || {}, (v) => {
-    v.rent = v.rent ? Number(v.rent) : 0;
-    v.status = bed ? bed.status : "vacant";
-    if (bed) save("beds", Object.assign({}, bed, v), "update", "Bed updated: " + v.label);
-    else { const rec = Object.assign({ id: uid("bed") }, v); save("beds", rec, "create", "Bed added: " + v.label); }
-    closeModal(); done();
-  });
-}
+/* Properties, rooms, beds and the tenant list/profile live in places.js. */
 
 /* ---------- bookings, enquiries, waitlist ---------- */
 Views.bookings = (root) => {
@@ -404,7 +314,7 @@ Views.bookings = (root) => {
     };
     if (b.status === "new") mk("Mark contacted", () => { save("bookings", Object.assign({}, b, { status: "contacted" }), "update", "Enquiry contacted: " + b.name); render(); });
     if (b.status !== "confirmed" && b.status !== "moved-in") mk("Confirm booking", () => { save("bookings", Object.assign({}, b, { type: "booking", status: "confirmed" }), "update", "Booking confirmed: " + b.name); render(); }, "primary");
-    if (b.status === "confirmed") mk("Move in → tenant", () => { moveInFromBooking(b); }, "primary");
+    if (b.status === "confirmed") mk("Add as tenant", () => { moveInFromBooking(b); }, "primary");
     mk("Edit", () => bookingForm(b, () => render()));
     if (b.status !== "moved-in" && b.status !== "closed") mk("Close", () => { save("bookings", Object.assign({}, b, { status: "closed" }), "update", "Enquiry closed: " + b.name); render(); });
     mk("History", () => showHistory("bookings", b.id));
@@ -435,83 +345,10 @@ function bookingForm(b, done) {
 }
 
 function moveInFromBooking(b) {
-  const freeBeds = db.beds.filter((x) => x.status !== "maintenance" && !tenantByBed(x.id));
-  openForm("Move in " + b.name, [
-    { key: "bedId", label: "Assign a vacant bed", type: "select", required: true,
-      options: freeBeds.map((x) => { const room = byId("rooms", x.roomId); return { value: x.id, label: "Bed " + x.label + " · " + (room ? room.name : "") + " · " + fmtINR(bedRent(x)) }; }) },
-    { key: "joinedOn", label: "Move-in date", type: "date", value: todayISO(), required: true },
-  ], {}, (v) => {
-    const t = {
-      id: uid("ten"), name: b.name, phone: b.phone, bedId: v.bedId, joinedOn: v.joinedOn,
-      status: "active", aadhaarStatus: "pending", policeStatus: "pending", aadhaarRef: "", policeRef: "", notes: "Moved in from booking",
-    };
-    const bed = byId("beds", v.bedId);
-    runFlow("Move in " + b.name, [
-      { label: "Tenant created", run: () => save("tenants", t, "create", "Tenant moved in: " + b.name) },
-      { label: "Bed " + bed.label + " occupied", run: () => save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + b.name) },
-      { label: "Booking marked moved-in", run: () => save("bookings", Object.assign({}, b, { status: "moved-in" }), "update", "Booking converted to move-in: " + b.name) },
-    ], () => {
-      closeModal(); toast(b.name + " moved in. Remember Aadhaar/police verification."); render();
-    });
-  }, "Move in");
+  addTenantForm({ booking: b });
 }
 
 /* ---------- tenants ---------- */
-Views.tenants = (root) => {
-  const wrap = h("<div></div>");
-  wrap.appendChild(h('<div class="card"><h2>Tenants &amp; verification</h2>' +
-    '<p class="sub">Aadhaar e-KYC and police verification are tracked as status flags. Phase 2 adds photo/AI checks.</p>' +
-    '<button class="btn primary" id="addT">+ Move in a tenant</button></div>'));
-
-  const all = db.tenants.slice().sort((a, b) => (a.status === b.status ? 0 : a.status === "active" ? -1 : 1));
-  if (!all.length) {
-    wrap.appendChild(h('<div class="card"><div class="empty">No tenants yet. Move someone in once a bed is ready.<br>' +
-      '<button class="btn primary" id="emptyAddT" style="margin-top:8px">+ Move in a tenant</button></div></div>'));
-    wrap.querySelector("#emptyAddT").addEventListener("click", () => wrap.querySelector("#addT").click());
-  }
-  all.forEach((t) => {
-    const bed = t.bedId ? byId("beds", t.bedId) : null;
-    const room = bed ? byId("rooms", bed.roomId) : null;
-    const ag = db.agreements.filter((a) => a.tenantId === t.id).slice(-1)[0];
-    const card = h('<div class="card"><div class="item"><div class="grow">' +
-      '<div class="t">' + esc(t.name) + " " + (t.status === "active" ? pill("active", "good") : pill("moved out", "mute")) + "</div>" +
-      '<div class="d">' + (room ? esc(room.name) + " · bed " + esc(bed.label) + " · " : "") + "📞 " + esc(t.phone || "—") + " · joined " + fmtDate(t.joinedOn) + "</div>" +
-      '<div class="d">Aadhaar e-KYC: ' + verifPill(t.aadhaarStatus) + " &nbsp; Police: " + verifPill(t.policeStatus) +
-      (ag ? " &nbsp; " + pill("agreement signed", "") : "") + "</div>" +
-      '</div><div class="actions"></div></div></div>');
-    const actions = card.querySelector(".actions");
-    const mk = (label, fn, cls) => { const btn = h('<button class="btn small ' + (cls || "") + '">' + label + "</button>"); btn.addEventListener("click", fn); actions.appendChild(btn); };
-
-    mk("Verify", () => verifyForm(t, () => render()));
-    mk(ag ? "View agreement" : "E-sign agreement", () => agreementForm(t, ag, () => render()));
-    if (t.status === "active") mk("Check out", () => checkOut(t, () => render()), "danger");
-    mk("Edit", () => tenantForm(t, () => render()));
-    mk("History", () => showHistory("tenants", t.id));
-    wrap.appendChild(card);
-  });
-
-  wrap.querySelector("#addT").addEventListener("click", () => {
-    const freeBeds = db.beds.filter((x) => x.status !== "maintenance" && !tenantByBed(x.id));
-    if (!freeBeds.length) { toast("No vacant beds — add a bed first."); return; }
-    openForm("Move in a tenant", [
-      { key: "name", label: "Full name", required: true },
-      { key: "phone", label: "Phone", required: true },
-      { key: "bedId", label: "Assign bed", type: "select", required: true,
-        options: freeBeds.map((x) => { const room = byId("rooms", x.roomId); return { value: x.id, label: "Bed " + x.label + " · " + (room ? room.name : "") + " · " + fmtINR(bedRent(x)) }; }) },
-      { key: "joinedOn", label: "Move-in date", type: "date", value: todayISO(), required: true },
-      { key: "notes", label: "Notes", type: "textarea" },
-    ], {}, (v) => {
-      const t = Object.assign({ id: uid("ten"), status: "active", aadhaarStatus: "pending", policeStatus: "pending", aadhaarRef: "", policeRef: "" }, v);
-      const bed = byId("beds", v.bedId);
-      runFlow("Move in " + v.name, [
-        { label: "Tenant created", run: () => save("tenants", t, "create", "Tenant moved in: " + v.name) },
-        { label: "Bed " + bed.label + " occupied", run: () => save("beds", Object.assign({}, bed, { status: "occupied" }), "update", "Bed " + bed.label + " occupied by " + v.name) },
-      ], () => { closeModal(); render(); });
-    });
-  });
-  root.appendChild(wrap);
-};
-
 function tenantForm(t, done) {
   const fields = [
     { key: "name", label: "Full name", required: true },

@@ -50,7 +50,7 @@ const ROLE_NAV = {
 };
 
 const NAV_LABELS = {
-  dash: "Dashboard", camera: "Camera", properties: "Property", bookings: "Bookings", tenants: "Tenants",
+  dash: "Dashboard", camera: "Camera", properties: "PGs", bookings: "Bookings", tenants: "Tenants",
   rent: "Rent", electricity: "Electricity", meals: "Meals", complaints: "Complaints",
   staff: "Staff", money: "P & L", history: "History", settings: "Settings",
 };
