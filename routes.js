@@ -63,7 +63,7 @@ const NAV_ICONS = {
   electricity: "⚡", meals: "🍽️", complaints: "🔧", staff: "🧑‍🍳", money: "📊", history: "🕘", settings: "⚙️", more: "☰",
 };
 const NAV_HELP = {
-  camera: "Photo of an electricity meter", bookings: "People asking for a bed", electricity: "Meter readings and bills",
+  camera: "Tenant attendance by face", bookings: "People asking for a bed", electricity: "Meter photos and bills",
   meals: "Menu and plates for today", complaints: "Repairs and problems", staff: "Attendance and salaries",
   money: "Income, expenses, profit", history: "Every change, who and when", settings: "PG details, backup",
 };

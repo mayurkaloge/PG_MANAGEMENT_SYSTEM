@@ -541,3 +541,18 @@ nav.tabs:empty { display: none; }
 .bkcard .actions, .profilehead .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .card .notes { margin: 10px 0 0; padding: 8px 10px; background: var(--bg, #f4f6f5); border-radius: 8px; white-space: pre-wrap; }
 .profilehead .d a { color: var(--brand); font-weight: 600; text-decoration: none; }
+.btn.big { width: 100%; min-height: 54px; font-size: 17px; }
+.meterflow h2 { margin: 0 0 4px; }
+.meterflow .sub { margin: 0 0 12px; }
+.meterpgs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.meterrooms { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+.meterroom { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; min-height: 64px; border-radius: 12px; border: 2px solid #f0c48a; background: #fff8ee; font: inherit; text-align: left; cursor: pointer; color: var(--ink); }
+.meterroom span { font-size: 13px; color: #9a5b0c; }
+.meterroom.done { border-color: var(--line); background: var(--card); }
+.meterroom.done span { color: var(--good, #1e7a46); }
+.bigchoice { display: grid; gap: 10px; margin-bottom: 10px; }
+.bigchoice .btn { min-height: 56px; font-size: 17px; }
+.meterpreview { width: 100%; max-height: 260px; object-fit: contain; background: #111; border-radius: 12px; margin-bottom: 10px; }
+.meterflow input[name="curr"], .meterflow input[name="prev"] { font-size: 24px; letter-spacing: 2px; }
+.meterhint { min-height: 22px; margin: 6px 0 10px; font-weight: 600; }
+.meterhint.bad { color: var(--bad); } .meterhint.warn { color: #9a5b0c; } .meterhint.good { color: var(--good, #1e7a46); }

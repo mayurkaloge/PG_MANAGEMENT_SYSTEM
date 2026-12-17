@@ -364,6 +364,14 @@ async function uploadTenantDoc(tenantId, blob, meta) {
     sizeBytes: blob.size || 0, note: meta.note || "",
   });
 }
+/* Meter photo → private meter-photos bucket. Path starts with the room id
+   (a uuid, never a tenant's), so tenant read rules never match it. */
+async function uploadMeterPhoto(roomId, month, blob) {
+  const path = roomId + "/" + month + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7) + ".jpg";
+  const { error } = await sb().storage.from("meter-photos").upload(path, blob, { contentType: blob.type || "image/jpeg", upsert: false });
+  if (error) throw error;
+  return path;
+}
 /* Aadhaar Secure QR scan text, one row per tenant, fetched on demand. */
 async function saveAadhaarQr(tenantId, payload, referenceId) {
   const { error } = await sb().from("tenant_aadhaar_qr")
@@ -429,7 +437,7 @@ const api = {
   getSession, signInPassword, signInOtp, verifyOtp, signOut, fetchProfile, cachedProfile, restoreProfile,
   fetchCollection, fetchAll, insertRow, updateRow, updateRowUnchecked, deleteRow, rpc, saveSettingsRow,
   fetchAlertRule, saveAlertRule,
-  photoUrl, matchFace, uploadFaceReference, uploadTenantDoc, docUrl, saveAadhaarQr, fetchAadhaarQr,
+  photoUrl, matchFace, uploadFaceReference, uploadTenantDoc, uploadMeterPhoto, docUrl, saveAadhaarQr, fetchAadhaarQr,
   startSync, stopSync, markSynced, onConnectionChange,
   classifyError, describeSaveError,
   /* test hook: drop the cached client so a test can inject a fresh stub */

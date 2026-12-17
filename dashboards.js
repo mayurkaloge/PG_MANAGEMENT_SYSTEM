@@ -118,7 +118,7 @@ Views.managerDash = (root) => {
   const lateFor = new Set(late.map((r) => r.tenantId)).size;
   const empty = Math.max(0, occ.total - occ.used);
   const openC = db.complaints.filter((c) => c.status !== "resolved").length;
-  const flagged = db.readings.filter((r) => r.status === "flagged").length;
+  const meterLeft = roomsMissingMeter(mk).length;
   const staffLeft = db.staff.filter((s) => s.active && !db.attendance.find((a) => a.staffId === s.id && a.date === today)).length;
   const unverified = activeTenants().filter((t) => t.aadhaarStatus !== "verified" || t.policeStatus !== "verified").length;
   const newEnq = db.bookings.filter((b) => b.status === "new").length;
@@ -133,7 +133,7 @@ Views.managerDash = (root) => {
     lateFor && { sev: "bad", n: lateFor, text: "tenant" + (lateFor > 1 ? "s" : "") + " late with rent", sub: "Collect " + fmtINR(late.reduce((a, r) => a + rentBalance(r), 0)) + (late.some((r) => r.month < mk) ? ", incl. earlier months" : ""), go: () => goFiltered("rent", "unpaid") },
     staffLeft && { sev: "warn", n: staffLeft, text: "staff attendance to mark", go: () => goRoute("staff") },
     openC && { sev: "warn", n: openC, text: "repair" + (openC > 1 ? "s" : "") + " / complaint" + (openC > 1 ? "s" : "") + " open", go: () => goRoute("complaints") },
-    flagged && { sev: "warn", n: flagged, text: "meter reading" + (flagged > 1 ? "s" : "") + " to check", go: () => goRoute("electricity") },
+    meterLeft && { sev: "warn", n: meterLeft, text: meterLeft > 1 ? "rooms need a meter photo" : "room needs a meter photo", sub: "Tap to pick a room and take the photo", go: () => meterPhotoFlow() },
     unverified && { sev: "warn", n: unverified, text: "tenant" + (unverified > 1 ? "s" : "") + " not verified yet", sub: "Collect Aadhaar / police form", go: () => goFiltered("tenants", "unverified") },
     newEnq && { sev: "good", n: newEnq, text: "new enquir" + (newEnq > 1 ? "ies" : "y") + " for a bed", go: () => goRoute("bookings") },
   ], "✅ All done. Nothing pending today.");

@@ -556,6 +556,9 @@ function roomPage(root, prop, roomId) {
     addBed.addEventListener("click", () => bedForm(null, () => render(), room.id));
     acts.appendChild(addBed);
   }
+  const mp = h('<button class="btn">📷 Meter photo</button>');
+  mp.addEventListener("click", () => meterPhotoFlow({ roomId: room.id }));
+  acts.insertBefore(mp, acts.firstChild);
   wrap.appendChild(head);
   foldActions(acts, [
     isOwner() && ["Edit room name", () => roomForm(room, () => render(), prop.id)],

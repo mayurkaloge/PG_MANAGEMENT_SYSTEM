@@ -802,37 +802,38 @@ function approveWaiver(r, approve) {
 /* ---------- electricity (D4 meter pipeline review surface) ---------- */
 Views.electricity = (root) => {
   const wrap = h("<div></div>");
-  wrap.appendChild(h('<div class="card"><h2>Electricity</h2>' +
-    '<p class="sub">Monthly meter readings for each room. Readings marked “check” need a quick look before the bill is added.</p>' +
-    '<button class="btn primary" id="addR">+ Manual reading</button></div>'));
+  const owner = currentProfile().role === "owner";
+  const missing = roomsMissingMeter(thisMonth());
+  const head = h('<div class="card"><button class="btn primary big" id="meterGo">📷 Add meter photo</button>' +
+    '<p class="sub" style="margin:8px 0 0">' + (missing.length ? missing.length + (missing.length > 1 ? " rooms still need" : " room still needs") + " a photo for " + esc(fmtMonth(thisMonth())) + "." : "✅ All rooms done for " + esc(fmtMonth(thisMonth())) + ".") + "</p>" +
+    (owner ? '<button class="btn small ghost" id="addR" style="margin-top:6px">Type a reading without photo</button>' : "") + "</div>");
+  head.querySelector("#meterGo").addEventListener("click", () => meterPhotoFlow());
+  wrap.appendChild(head);
 
-  const list = db.readings.slice().sort((a, b) => (a.month < b.month ? 1 : -1));
-  if (!list.length) {
-    wrap.appendChild(h('<div class="card"><div class="empty">No readings yet. Add this month’s meter reading for a room.<br>' +
-      '<button class="btn primary" id="emptyAddR" style="margin-top:8px">+ Add a manual reading</button></div></div>'));
-    wrap.querySelector("#emptyAddR").addEventListener("click", () => wrap.querySelector("#addR").click());
-  }
+  const list = db.readings.slice().sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : (a.status === "flagged" ? -1 : 1)));
+  if (!list.length) wrap.appendChild(h('<div class="card"><div class="empty">No readings yet. Tap “📷 Add meter photo” and pick a room.</div></div>'));
 
   list.forEach((rd) => {
     const room = byId("rooms", rd.roomId);
     const bill = electricityBill(rd);
-    const statusPill = pill(rd.status, rd.status === "flagged" ? "warn" : rd.status === "charged" ? "good" : "");
+    const statusPill = pill({ flagged: "To check", verified: "Approved", charged: "Billed", rejected: "Rejected", submitted: "Sent" }[rd.status] || rd.status, rd.status === "flagged" ? "warn" : rd.status === "charged" || rd.status === "verified" ? "good" : "");
     // the evidence row: photo on one side, the bot's read on the other
     const evidenceBit = rd.photoUrl
       ? '<div class="meter-evidence"><img class="meter-photo" alt="Meter photo ' + esc(displayName("rooms", rd.roomId)) + " " + esc(fmtMonth(rd.month)) + '" data-photo="' + esc(rd.photoUrl) + '" loading="lazy">' +
-        '<div class="meter-read"><div class="d">Bot\u2019s read: <b>' + (rd.extractedValue != null ? rd.extractedValue : "—") + "</b>" +
+        '<div class="meter-read"><div class="d">' + (rd.extractedValue != null ? "Camera read: <b>" + rd.extractedValue + "</b>" : "Number typed: <b>" + rd.curr + "</b>") +
         (rd.confidence != null && rd.confidence < 0.9 ? " · camera not sure, please check" : "") + "</div>" +
         (rd.gateResults && rd.gateResults.failed
-          ? '<div class="d">Gate: ' + rd.gateResults.failed.join(", ") +
-            (rd.gateResults.trailingAverage != null ? " · trailing avg " + (Math.round(rd.gateResults.trailingAverage * 10) / 10) + " units" : "") + "</div>"
+          ? '<div class="d">To check: ' + esc(meterReasons(rd)) +
+            (rd.gateResults.trailingAverage != null ? " · usual about " + Math.round(rd.gateResults.trailingAverage) + " units" : "") +
+            (rd.gateResults.takenBy ? " · photo by " + esc(rd.gateResults.takenBy) : "") + "</div>"
           : "") +
         "</div></div>"
       : "";
     const flaggedBit = rd.status === "flagged"
-      ? '<div class="d">⚠️ Flagged — a manager must check this before it becomes a charge</div>'
+      ? '<div class="d">⚠️ ' + (owner ? "Look at the photo, then approve." : "Waiting for the owner to check.") + "</div>"
       : "";
     const actions = [];
-    if (rd.status === "flagged") {
+    if (rd.status === "flagged" && owner) {
       actions.push('<button class="btn small primary" data-act="approve">Approve</button>');
       actions.push('<button class="btn small" data-act="correct">Correct</button>');
       actions.push('<button class="btn small" data-act="reject">Reject</button>');
@@ -888,7 +889,7 @@ Views.electricity = (root) => {
     });
     wrap.appendChild(card);
   });
-  wrap.querySelector("#addR").addEventListener("click", () => {
+  if (owner) wrap.querySelector("#addR").addEventListener("click", () => {
     openForm("Meter reading", [
       { key: "roomId", label: "Room", type: "select", required: true, options: db.rooms.map((r) => ({ value: r.id, label: r.name })) },
       { key: "month", label: "Month", type: "month", required: true, value: thisMonth() },
