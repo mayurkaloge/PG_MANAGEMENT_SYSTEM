@@ -64,7 +64,7 @@ Views.ownerDash = (root) => {
   const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   const wrap = h("<div></div>");
-  wrap.appendChild(h(dashHeader(hello, new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }) + " · " + fmtMonth(mk) + " rent") + "</div>"));
+  wrap.appendChild(h('<p class="greet"><b>' + esc(hello) + "</b> · " + esc(new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })) + "</p>"));
   wrap.appendChild(statStrip([
     { v: fmtINR(collected), k: "collected", cls: "good", onClick: () => goFiltered("rent", "paid") },
     { v: fmtINR(due), k: unpaid.length + " not paid yet", cls: due ? "bad" : "good", onClick: () => goFiltered("rent", "unpaid") },
@@ -102,71 +102,56 @@ Views.ownerDash = (root) => {
   root.appendChild(wrap);
 };
 
-/* ---------- manager: today's operations ---------- */
+/* ---------- manager: the same calm Home, with the day's jobs ---------- */
 Views.managerDash = (root) => {
   ensureMonthRecords(thisMonth());
+  const mk = thisMonth();
   const today = todayISO();
-  const checkIns = db.tenants.filter((t) => t.status === "active" && t.joinedOn === today);
-  const openC = db.complaints.filter((c) => c.status !== "resolved");
-  const mealsToday = db.mealBookings.filter((x) => x.date === today && x.status === "booked");
-  const flagged = db.readings.filter((r) => r.status === "flagged");
-  const activeStaff = db.staff.filter((s) => s.active);
-  const markedToday = db.attendance.filter((a) => a.date === today).length;
+  const occ = occupancy();
+  const rows = db.rent.filter((r) => r.month === mk);
+  const unpaid = rows.filter((r) => rentBalance(r) > 0);
+  const late = unpaid.filter((r) => isOverdue(r));
+  const due = unpaid.reduce((a, r) => a + rentBalance(r), 0);
+  const empty = Math.max(0, occ.total - occ.used);
+  const openC = db.complaints.filter((c) => c.status !== "resolved").length;
+  const flagged = db.readings.filter((r) => r.status === "flagged").length;
+  const staffLeft = db.staff.filter((s) => s.active && !db.attendance.find((a) => a.staffId === s.id && a.date === today)).length;
+  const unverified = activeTenants().filter((t) => t.aadhaarStatus !== "verified" || t.policeStatus !== "verified").length;
+  const newEnq = db.bookings.filter((b) => b.status === "new").length;
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   const wrap = h("<div></div>");
-  wrap.appendChild(h(dashHeader("Today · " + db.settings.pgName, "Manager view · " + new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })) +
-    '<div class="grid2 wide">' +
-    '<div class="stat"><div class="v">' + checkIns.length + '</div><div class="k">check-ins today</div></div>' +
-    '<div class="stat ' + (openC.length ? "warn" : "good") + '"><div class="v">' + openC.length + '</div><div class="k">open complaints</div></div>' +
-    '<div class="stat"><div class="v">' + mealsToday.length + '</div><div class="k">meals booked today</div></div>' +
-    '<div class="stat ' + (markedToday >= activeStaff.length && activeStaff.length ? "good" : "warn") + '"><div class="v">' + markedToday + " of " + activeStaff.length + '</div><div class="k">staff attendance marked</div></div>' +
-    "</div></div>"
-  ));
-
-  // flagged readings — one tap to the photo pipeline review surface (D4 wires the photo; the queue exists now)
-  if (flagged.length) {
-    const fc = h('<div class="card"><h2>Meter readings to review</h2><div id="flagBody"></div></div>');
-    const fb = fc.querySelector("#flagBody");
-    flagged.forEach((rd) => {
-      const room = byId("rooms", rd.roomId);
-      const line = h('<div class="item"><div class="grow"><div class="t">' + (room ? roomLink(room.id) : "?") + " · " + fmtMonth(rd.month) + "</div>" +
-        '<div class="d">meter ' + rd.prev + " → " + rd.curr + (rd.confidence != null ? " · OCR confidence " + Math.round(rd.confidence * 100) + "%" : "") + "</div></div>" +
-        '<div class="actions"><button class="btn small primary rv">Review</button></div></div>');
-      line.querySelector(".rv").addEventListener("click", () => goRoute("electricity"));
-      fb.appendChild(line);
-    });
-    wrap.appendChild(fc);
-  }
-
-  // today's work list
-  const work = h('<div class="card"><h2>Open work</h2><div class="exc-list"></div></div>');
-  const wl = work.querySelector(".exc-list");
-  let any = false;
-  openC.slice(0, 5).forEach((c) => {
-    any = true;
-    const line = h('<div class="alert-line"><span class="dot ' + (c.priority === "high" ? "bad" : "warn") + '"></span><span>' + esc(c.title) + ' <span class="mutetext">' + esc(c.status === "in_progress" ? "in progress" : "open") + "</span></span></div>");
-    line.addEventListener("click", () => goRoute("complaints"));
-    wl.appendChild(line);
-  });
-  activeStaff.filter((s) => !db.attendance.find((a) => a.staffId === s.id && a.date === today)).forEach((s) => {
-    any = true;
-    const line = h('<div class="alert-line"><span class="dot warn"></span><span>Attendance not marked: ' + esc(s.name) + "</span></div>");
-    line.addEventListener("click", () => goRoute("staff"));
-    wl.appendChild(line);
-  });
-  if (!any) wl.appendChild(h('<div class="empty">✅ All clear — nothing open today.</div>'));
-  wrap.appendChild(work);
-
-  const quick = h('<div class="card"><h2>Jump to</h2><div class="actions" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>');
-  const qa = quick.querySelector(".actions");
-  [["Rent & payments", "rent", "primary"], ["Tenants", "tenants", ""], ["Meals", "meals", ""], ["Complaints", "complaints", ""]].forEach((q) => {
-    const b = h('<button class="btn ' + q[2] + '">' + q[0] + "</button>");
-    b.addEventListener("click", () => goRoute(q[1]));
-    qa.appendChild(b);
-  });
-  wrap.appendChild(quick);
+  wrap.appendChild(h('<p class="greet"><b>' + esc(hello) + "</b> · " + esc(new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })) + "</p>"));
+  wrap.appendChild(statStrip([
+    { v: fmtINR(due), k: unpaid.length + " not paid yet", cls: due ? "bad" : "good", onClick: () => goFiltered("rent", "unpaid") },
+    { v: empty, k: "empty beds", cls: empty ? "warn" : "good", href: "#/properties" },
+  ]));
+  const ex = h('<div class="card"><h2>Your jobs today</h2><div class="todolist"></div></div>');
+  todoRows(ex.querySelector(".todolist"), [
+    late.length && { sev: "bad", n: late.length, text: "tenant" + (late.length > 1 ? "s" : "") + " late with rent", sub: "Collect " + fmtINR(late.reduce((a, r) => a + rentBalance(r), 0)), go: () => goFiltered("rent", "unpaid") },
+    staffLeft && { sev: "warn", n: staffLeft, text: "staff attendance to mark", go: () => goRoute("staff") },
+    openC && { sev: "warn", n: openC, text: "repair" + (openC > 1 ? "s" : "") + " / complaint" + (openC > 1 ? "s" : "") + " open", go: () => goRoute("complaints") },
+    flagged && { sev: "warn", n: flagged, text: "meter reading" + (flagged > 1 ? "s" : "") + " to check", go: () => goRoute("electricity") },
+    unverified && { sev: "warn", n: unverified, text: "tenant" + (unverified > 1 ? "s" : "") + " not verified yet", sub: "Collect Aadhaar / police form", go: () => goFiltered("tenants", "unverified") },
+    newEnq && { sev: "good", n: newEnq, text: "new enquir" + (newEnq > 1 ? "ies" : "y") + " for a bed", go: () => goRoute("bookings") },
+  ], "✅ All done. Nothing pending today.");
+  wrap.appendChild(ex);
   root.appendChild(wrap);
 };
+
+/* Big tappable job rows: number, what it is, one hint, › */
+function todoRows(tl, jobs, emptyText) {
+  jobs = jobs.filter(Boolean);
+  jobs.forEach((j) => {
+    const row = h('<button type="button" class="todorow sev-' + j.sev + '"><span class="tn">' + j.n + '</span><span class="grow"><span class="tt">' + esc(j.text) + "</span>" +
+      (j.sub ? '<span class="ts">' + esc(j.sub) + "</span>" : "") + '</span><span class="chev" aria-hidden="true">›</span></button>');
+    row.addEventListener("click", j.go);
+    tl.appendChild(row);
+  });
+  if (!jobs.length && emptyText) tl.appendChild(h('<div class="empty">' + esc(emptyText) + "</div>"));
+  return jobs.length;
+}
 
 /* ---------- tenant: themselves and nothing else ---------- */
 Views.tenantDash = (root) => {

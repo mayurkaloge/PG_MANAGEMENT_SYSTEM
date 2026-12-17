@@ -58,7 +58,7 @@ function renderLogin(root, notice) {
 
   const err = h('<p class="form-err" role="alert"></p>');
   wrap.appendChild(err);
-  const signOutBar = h('<p class="mutetext" style="margin-top:10px">Owner and manager accounts are created by the operator — there is no self-serve signup.</p>');
+  const signOutBar = h('<p class="mutetext" style="margin-top:10px">No account yet? Ask the PG owner to add you.</p>');
   wrap.appendChild(signOutBar);
   root.appendChild(wrap);
 

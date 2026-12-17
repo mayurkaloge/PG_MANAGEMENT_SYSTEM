@@ -225,7 +225,6 @@ function renderNav() {
     const b = h('<button data-tab="' + id + '"><span class="ni" aria-hidden="true">' + esc(ROUTES.NAV_ICONS[id] || "") + '</span><span class="nl">' + esc(ROUTES.NAV_LABELS[id] || id) + "</span></button>");
     if (on) { b.classList.add("active"); b.setAttribute("aria-current", "page"); }
     let n = 0;
-    if (id === "dash") n = buildDigest().filter((a) => a.sev !== "good").length;
     if (id === "more") n = extra.reduce((s, x) => s + (counts[x] || 0), 0);
     if (n) b.appendChild(h('<span class="bubble">' + n + "</span>"));
     b.addEventListener("click", () => { location.hash = "#/" + id; });
@@ -325,8 +324,15 @@ function render() {
     wireHistory(view);
   }
   document.title = db.settings.pgName + " · PG Manager";
-  const pageName = currentTab === "dash" ? "" : (ROUTES.NAV_LABELS[currentTab] || "");
-  document.querySelector("#pgTitle").innerHTML = esc(pageName || db.settings.pgName);
+  document.querySelector("#pgTitle").innerHTML = esc(headerTitle(profile));
+}
+
+/* Header title: the page you are on. WHERE you are (which PG) is the
+   "📍" picker under it — never the business name, which reads as if one PG
+   were open. */
+function headerTitle(profile) {
+  if (profile.role === "tenant") return db.settings.pgName;
+  return ROUTES.NAV_LABELS[currentTab] || "";
 }
 
 /* The Views registry itself is declared in dashboards.js, which loads first
@@ -547,6 +553,8 @@ Views.rent = (root) => {
     if (mem.month === thisMonth()) ensureMonthRecords(thisMonth());
     mbar.querySelector(".mname").textContent = fmtMonth(mem.month);
     const rows = db.rent.filter((r) => r.month === mem.month);
+    const sb = tools.querySelector(".searchbox");
+    if (sb) sb.hidden = rows.length <= 5 && !mem.q;
     const unpaid = rows.filter((r) => rentBalance(r) > 0);
     const paid = rows.filter((r) => rentBalance(r) <= 0);
     const asks = rows.filter((r) => r.waiverStatus === "pending");
@@ -705,7 +713,7 @@ Views.electricity = (root) => {
     const evidenceBit = rd.photoUrl
       ? '<div class="meter-evidence"><img class="meter-photo" alt="Meter photo ' + esc(displayName("rooms", rd.roomId)) + " " + esc(fmtMonth(rd.month)) + '" data-photo="' + esc(rd.photoUrl) + '" loading="lazy">' +
         '<div class="meter-read"><div class="d">Bot\u2019s read: <b>' + (rd.extractedValue != null ? rd.extractedValue : "—") + "</b>" +
-        (rd.confidence != null ? " · confidence " + Math.round(rd.confidence * 100) + "%" : "") + "</div>" +
+        (rd.confidence != null && rd.confidence < 0.9 ? " · camera not sure, please check" : "") + "</div>" +
         (rd.gateResults && rd.gateResults.failed
           ? '<div class="d">Gate: ' + rd.gateResults.failed.join(", ") +
             (rd.gateResults.trailingAverage != null ? " · trailing avg " + (Math.round(rd.gateResults.trailingAverage * 10) / 10) + " units" : "") + "</div>"

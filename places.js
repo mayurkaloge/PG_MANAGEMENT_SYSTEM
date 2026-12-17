@@ -75,9 +75,9 @@ function renderScopePicker() {
   if (!prof || prof.role === "tenant" || !db || db.properties.length < 2) return;
   if (pgScope && !scopeValid()) pgScope = "";
   const sel = h('<select id="pgScope" class="scopepick" aria-label="Show which PG"></select>');
-  sel.appendChild(h('<option value="">All PGs (' + db.properties.length + ")</option>"));
+  sel.appendChild(h('<option value="">📍 All PGs (' + db.properties.length + ")</option>"));
   db.properties.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((p) =>
-    sel.appendChild(h('<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>")));
+    sel.appendChild(h('<option value="' + esc(p.id) + '">📍 ' + esc(p.name) + "</option>")));
   sel.value = pgScope;
   sel.addEventListener("change", () => setScope(sel.value));
   const header = document.querySelector(".app-header");
@@ -182,6 +182,22 @@ async function uploadDoc(t, kind, file, note) {
     toast(DOC_KINDS[kind] + " saved.");
     return row;
   } catch (err) { handleSaveError(err); return null; }
+}
+
+/* "More ▾": rarely used actions folded under one quiet button, so each
+   card shows at most one or two buttons. items: [label, fn] (falsy = skip). */
+function foldActions(acts, items) {
+  items = items.filter(Boolean);
+  if (!items.length) return;
+  if (items.length === 1) { // one extra action needs no fold
+    const b = h('<button class="btn small ghost">' + items[0][0] + "</button>"); b.addEventListener("click", items[0][1]); acts.appendChild(b); return;
+  }
+  const panel = h('<div class="foldpanel" hidden></div>');
+  items.forEach(([label, fn]) => { const b = h('<button class="btn small">' + label + "</button>"); b.addEventListener("click", fn); panel.appendChild(b); });
+  const tog = h('<button class="btn small ghost">More ▾</button>');
+  tog.addEventListener("click", () => { panel.hidden = !panel.hidden; tog.textContent = panel.hidden ? "More ▾" : "Less ▴"; });
+  acts.appendChild(tog);
+  acts.parentNode.insertBefore(panel, acts.nextSibling);
 }
 
 /* Chips: [{ id, label, count }] → one row of big tap-able filters. */
@@ -335,12 +351,11 @@ Views.properties = (root, args) => {
   if (!isOwner() && db.properties.length === 1) return propPage(root, db.properties[0]);
   const mem = pageMem("props", { sort: "name" });
   const wrap = h("<div></div>");
-  const head = h('<div class="card pagehead"><div class="titlerow"><h2>My PGs</h2></div>' +
-    '<p class="sub">Tap a PG to see its rooms and beds.</p></div>');
+  const head = h('<div class="pagebar"><span class="sub">Tap a PG to see its rooms and beds.</span></div>');
   if (isOwner()) {
     const add = h('<button class="btn primary">+ Add PG</button>');
     add.addEventListener("click", () => propForm(null, () => render()));
-    head.querySelector(".titlerow").appendChild(add);
+    head.appendChild(add);
   }
   wrap.appendChild(head);
 
@@ -353,11 +368,10 @@ Views.properties = (root, args) => {
   // totals strip — every number opens the list behind it
   const all = placeStats(db.beds);
   wrap.appendChild(statStrip([
-    { v: db.properties.length, k: "PGs" },
-    { v: all.empty, k: "Empty beds", cls: all.empty ? "warn" : "", href: "#/properties", onClick: () => { mem.sort = "empty"; render(); } },
-    { v: all.occupied, k: "Tenants", href: "#/tenants" },
-    { v: fmtINR(all.unpaid), k: "Rent not paid", cls: all.unpaid ? "bad" : "good", href: "#/rent" },
-  ]));
+    { v: all.empty, k: "empty beds", cls: all.empty ? "warn" : "", href: "#/properties", onClick: () => { mem.sort = "empty"; render(); } },
+    { v: all.occupied, k: "tenants", href: "#/tenants" },
+    { v: fmtINR(all.unpaid), k: "rent not paid", cls: all.unpaid ? "bad" : "good", onClick: () => goFiltered("rent", "unpaid") },
+  ], { compact: true }));
 
   const tools = h('<div class="card tools"></div>');
   const list = h('<div class="card list"></div>');
@@ -374,7 +388,8 @@ Views.properties = (root, args) => {
   sel.value = mem.sort;
   sel.addEventListener("change", () => { mem.sort = sel.value; paint(); });
   tools.appendChild(sortSel);
-  wrap.appendChild(tools);
+  // a short list needs no search or sort
+  if (db.properties.length > 5) wrap.appendChild(tools);
   wrap.appendChild(list);
 
   function paint() { withScope(() => {
@@ -398,8 +413,8 @@ Views.properties = (root, args) => {
       const row = h('<div class="prow' + (open ? " open" : "") + '">' +
         '<a class="main" href="#/properties/' + esc(p.id) + '">' +
         '<span class="t">' + esc(p.name) + "</span>" +
-        '<span class="d">' + rooms + " rooms · " + st.beds + " beds · " +
-        (st.empty ? '<b class="warntext">' + st.empty + " empty</b>" : "Full") + "</span></a>" +
+        '<span class="d">' + (rooms ? rooms + (rooms === 1 ? " room" : " rooms") + " · " + st.beds + (st.beds === 1 ? " bed" : " beds") + " · " +
+        (st.empty ? '<b class="warntext">' + st.empty + " empty</b>" : (st.beds ? "Full" : "no beds yet")) : "No rooms added yet") + "</span></a>" +
         '<button type="button" class="more" aria-expanded="' + open + '" aria-label="Show details of ' + esc(p.name) + '">▼</button>' +
         '<div class="details"' + (open ? "" : " hidden") + "></div></div>");
       const det = row.querySelector(".details");
@@ -412,8 +427,8 @@ Views.properties = (root, args) => {
   root.appendChild(wrap);
 };
 
-function statStrip(items) {
-  const strip = h('<div class="statstrip"></div>');
+function statStrip(items, opts) {
+  const strip = h('<div class="statstrip' + (opts && opts.compact ? " compact" : "") + '"></div>');
   items.forEach((it) => {
     const el = h('<a class="sbox ' + (it.cls || "") + '" href="' + esc(it.href || "javascript:void 0") + '"><span class="v">' + esc(String(it.v)) + '</span><span class="k">' + esc(it.k) + "</span></a>");
     if (it.onClick) el.addEventListener("click", (e) => { e.preventDefault(); it.onClick(); });
@@ -447,32 +462,28 @@ function propPage(root, prop) {
     '<p class="sub">' + esc(prop.address || "") + "</p>" +
     '<div class="actions"></div></div>');
   const acts = head.querySelector(".actions");
-  if (isOwner()) {
+  if (st.empty) {
+    const addT = h('<button class="btn primary">+ Add tenant</button>');
+    addT.addEventListener("click", () => addTenantForm({ propId: prop.id }));
+    acts.appendChild(addT);
+  } else if (isOwner()) {
     const addRoom = h('<button class="btn primary">+ Add room</button>');
     addRoom.addEventListener("click", () => roomForm(null, () => render(), prop.id));
     acts.appendChild(addRoom);
   }
-  if (st.empty) {
-    const addT = h('<button class="btn">+ Add tenant</button>');
-    addT.addEventListener("click", () => addTenantForm({ propId: prop.id }));
-    acts.appendChild(addT);
-  }
-  if (isOwner()) {
-    const ed = h('<button class="btn">Edit PG</button>');
-    ed.addEventListener("click", () => propForm(prop, () => render()));
-    acts.appendChild(ed);
-  }
-  const hist = h('<button class="btn">History</button>');
-  hist.addEventListener("click", () => showHistory("properties", prop.id));
-  acts.appendChild(hist);
   wrap.appendChild(head);
+  foldActions(acts, [
+    isOwner() && st.empty && ["+ Add room", () => roomForm(null, () => render(), prop.id)],
+    isOwner() && ["Edit PG name / address", () => propForm(prop, () => render())],
+    ["History", () => showHistory("properties", prop.id)],
+  ]);
 
   wrap.appendChild(statStrip([
     { v: rooms.length, k: "Rooms" },
     { v: st.empty, k: "Empty beds", cls: st.empty ? "warn" : "", onClick: () => { mem.filter = "hasEmpty"; paint(); } },
     { v: st.occupied, k: "Tenants", onClick: () => { mem.filter = "all"; paint(); } },
     { v: fmtINR(st.unpaid), k: "Rent not paid", cls: st.unpaid ? "bad" : "good", href: "#/rent" },
-  ]));
+  ], { compact: true }));
 
   const tools = h('<div class="card tools"></div>');
   const list = h('<div class="card list"></div>');
@@ -541,17 +552,15 @@ function roomPage(root, prop, roomId) {
     '<div class="actions"></div></div>');
   const acts = head.querySelector(".actions");
   if (isOwner()) {
-    const addBed = h('<button class="btn primary">+ Add bed</button>');
+    const addBed = h('<button class="btn">+ Add bed</button>');
     addBed.addEventListener("click", () => bedForm(null, () => render(), room.id));
     acts.appendChild(addBed);
-    const ed = h('<button class="btn">Edit room</button>');
-    ed.addEventListener("click", () => roomForm(room, () => render(), prop.id));
-    acts.appendChild(ed);
   }
-  const hist = h('<button class="btn">History</button>');
-  hist.addEventListener("click", () => showHistory("rooms", room.id));
-  acts.appendChild(hist);
   wrap.appendChild(head);
+  foldActions(acts, [
+    isOwner() && ["Edit room name", () => roomForm(room, () => render(), prop.id)],
+    ["History", () => showHistory("rooms", room.id)],
+  ]);
 
   const tools = h('<div class="card tools"></div>');
   const list = h('<div class="bedgrid"></div>');
@@ -610,16 +619,18 @@ function bedCard(bed, prop, room) {
     b.addEventListener("click", () => addTenantForm({ propId: prop.id, bedId: bed.id }));
     acts.appendChild(b);
   }
-  const mk = (label, fn) => { const b = h('<button class="btn small">' + label + "</button>"); b.addEventListener("click", fn); acts.appendChild(b); };
-  if (isOwner()) mk("Edit", () => bedForm(bed, () => render(), room.id));
-  if (!t) {
-    mk(s === "repair" ? "Ready again" : "Under repair", () => {
-      const next = s === "repair" ? "vacant" : "maintenance";
-      save("beds", Object.assign({}, bed, { status: next }), "update", "Bed " + bed.label + (next === "maintenance" ? " marked under repair" : " ready again"));
-      render();
-    });
-  }
-  mk("History", () => showHistory("beds", bed.id));
+  const repairToggle = () => {
+    const next = s === "repair" ? "vacant" : "maintenance";
+    save("beds", Object.assign({}, bed, { status: next }), "update", "Bed " + bed.label + (next === "maintenance" ? " marked under repair" : " ready again"));
+    render();
+  };
+  // a bed under repair shows its one useful action directly
+  if (!t && s === "repair") { const b = h('<button class="btn small">Ready again</button>'); b.addEventListener("click", repairToggle); acts.appendChild(b); }
+  foldActions(acts, [
+    isOwner() && ["Change rent / bed name", () => bedForm(bed, () => render(), room.id)],
+    !t && s !== "repair" && ["Mark under repair", repairToggle],
+    ["History", () => showHistory("beds", bed.id)],
+  ]);
   return card;
 }
 
@@ -745,10 +756,10 @@ Views.tenants = (root, args) => {
   if (args && args[0]) return tenantProfile(root, args[0]);
   const mem = pageMem("tenants", { filter: "active" });
   const wrap = h("<div></div>");
-  const head = h('<div class="card pagehead"><div class="titlerow"><h2>Tenants</h2></div><p class="sub">Tap a name to open the full profile.</p></div>');
+  const head = h('<div class="pagebar"><span class="sub">Tap a name to open the full profile.</span></div>');
   const add = h('<button class="btn primary" id="addT">+ Add tenant</button>');
   add.addEventListener("click", () => addTenantForm({}));
-  head.querySelector(".titlerow").appendChild(add);
+  head.appendChild(add);
   wrap.appendChild(head);
 
   const active = db.tenants.filter((t) => t.status === "active");
@@ -757,7 +768,7 @@ Views.tenants = (root, args) => {
   const unpaid = active.filter((t) => { const r = db.rent.find((x) => x.tenantId === t.id && x.month === mk); return !r || Number(r.paidAmount) < Number(r.due); });
   const tools = h('<div class="card tools"></div>');
   const list = h('<div class="card list"></div>');
-  tools.appendChild(searchBox({
+  if (db.tenants.length > 5) tools.appendChild(searchBox({
     mem, placeholder: "Search name, phone, PG or room",
     suggest: (q) => db.tenants.filter((t) => { const pl = tenantPlace(t); return matches(q, t.name, t.phone, pl.prop && pl.prop.name, pl.room && pl.room.name); })
       .map((t) => ({ label: t.name, sub: (t.status === "active" ? "" : "Moved out · ") + (tenantPlace(t).bed ? bedName(tenantPlace(t).bed) : t.phone), href: "#/tenants/" + t.id })),
@@ -839,6 +850,7 @@ function tenantProfile(root, id) {
   if (t.aadhaarStatus !== "verified") todo.push([owner ? "Check Aadhaar (scan QR)" : "Scan Aadhaar QR for the owner", () => aadhaarCheckFlow(t)]);
   if (t.policeStatus !== "verified") todo.push(["Police verification", () => verifyForm(t, () => render())]);
   if (!ag) todo.push(["Make agreement", () => agreementForm(t, ag, () => render())]);
+  if (!t.consentAt) todo.push(["Record consent", () => { save("tenants", Object.assign({}, t, { consentAt: nowISO() }), "update", "Consent recorded: " + t.name); render(); }]);
   if (t.status === "active" && todo.length) {
     const tc = h('<div class="card todo"><h3>Still to do (' + todo.length + ")</h3></div>");
     todo.forEach(([label, fn]) => { const b = btn(label + " ›", fn, "todo-btn"); tc.appendChild(b); });
@@ -853,13 +865,15 @@ function tenantProfile(root, id) {
     "<div><span>Agreement</span><b>" + (ag ? pill("Made", "good") : pill("Not made", "warn")) + (hasDoc("agreement") ? " " + pill("Signed copy saved", "good") : "") + "</b></div>" +
     "<div><span>Consent</span><b>" + (t.consentAt ? pill("Given " + fmtDate(String(t.consentAt).slice(0, 10)), "good") : pill("Not recorded", "warn")) + "</b></div>" +
     '</div><div class="actions"></div></div>');
+  // each line opens what it is about — no second row of the same buttons
+  const kvRows = checks.querySelectorAll(".kv > div");
+  const tapRow = (i, fn) => { const el = kvRows[i]; if (!el) return; el.classList.add("tap"); el.setAttribute("role", "button"); el.tabIndex = 0; el.addEventListener("click", (e) => { if (e.target.closest("a")) return; fn(); }); };
+  tapRow(1, () => aadhaarCheckFlow(t));
+  tapRow(2, () => verifyForm(t, () => render()));
+  tapRow(3, () => agreementForm(t, ag, () => render()));
+  if (!t.consentAt) tapRow(4, () => { save("tenants", Object.assign({}, t, { consentAt: nowISO() }), "update", "Consent recorded: " + t.name); render(); });
   const ca = checks.querySelector(".actions");
-  ca.appendChild(btn("📷 Check Aadhaar QR", () => aadhaarCheckFlow(t), t.aadhaarStatus === "verified" ? "" : "primary"));
-  ca.appendChild(btn("Verification", () => verifyForm(t, () => render())));
-  ca.appendChild(btn(ag ? "View agreement" : "Make agreement", () => agreementForm(t, ag, () => render())));
-  if (!t.consentAt) ca.appendChild(btn("Record consent", () => {
-    save("tenants", Object.assign({}, t, { consentAt: nowISO() }), "update", "Consent recorded: " + t.name); render();
-  }));
+  if (owner) ca.appendChild(btn("Mark verified / not verified by hand", () => verifyForm(t, () => render()), "small ghost"));
   wrap.appendChild(checks);
 
   /* --- personal details --- */
