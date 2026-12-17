@@ -6,7 +6,7 @@
 --   * a tenant reads their own documents;
 --   * only the owner deletes a document (evidence is never silently lost);
 --   * the full Aadhaar number is never stored — only the last 4 digits and,
---     after a QR check, UIDAI's reference id (00013).
+--     after a QR check, UIDAI's reference id (tenant_aadhaar_qr, below).
 -- Idempotent: safe to run twice.
 
 alter table public.tenants
@@ -195,3 +195,15 @@ drop trigger if exists stamp_aadhaar_qr on public.tenant_aadhaar_qr;
 create trigger stamp_aadhaar_qr
   before insert or update on public.tenant_aadhaar_qr
   for each row execute function public.stamp_aadhaar_qr();
+
+-- ---------------------------------------------------------------------------
+-- table access: signed-in users only (row rules above decide which rows);
+-- never the anonymous key. Explicit because new tables are not exposed by
+-- default on this project.
+-- ---------------------------------------------------------------------------
+revoke all on public.tenant_documents from anon;
+revoke all on public.tenant_aadhaar_qr from anon;
+grant select, insert, delete on public.tenant_documents to authenticated;
+grant select, insert, update, delete on public.tenant_aadhaar_qr to authenticated;
+grant all on public.tenant_documents to service_role;
+grant all on public.tenant_aadhaar_qr to service_role;
