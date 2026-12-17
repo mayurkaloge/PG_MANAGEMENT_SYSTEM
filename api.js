@@ -181,11 +181,12 @@ async function fetchProfile() {
   const session = await getSession();
   if (!session) return null;
   const { data, error } = await sb().from("profiles")
-    .select("user_id, role, phone, tenant_id, property_ids")
+    .select("*") // "*" so a newer column (name, active) never breaks sign-in
     .eq("user_id", session.user.id)
     .maybeSingle();
   if (error) throw error;
-  _profile = data ? { userId: data.user_id, role: data.role, phone: data.phone, tenantId: data.tenant_id, propertyIds: data.property_ids || [] } : null;
+  _profile = data ? { userId: data.user_id, role: data.role, phone: data.phone, tenantId: data.tenant_id, propertyIds: data.property_ids || [],
+    name: data.name || "", active: data.active !== false, email: session.user.email || "" } : null;
   return _profile;
 }
 function cachedProfile() { return _profile; }
@@ -309,6 +310,39 @@ async function rpc(fn, args) {
   const { data, error } = await sb().rpc(fn, args);
   if (error) throw error;
   return data;
+}
+
+/* ---------- managers: the owner invites, the manager joins by link ---------- */
+async function staffList() { return mapRows(await rpc("staff_list", {})); }
+async function createStaffInvite(name, phone, propertyIds) {
+  return mapRow(await rpc("create_staff_invite", { p_name: name, p_phone: phone, p_property_ids: propertyIds }));
+}
+async function staffInvites() {
+  const { data, error } = await sb().from("staff_invites").select("*")
+    .is("used_at", null).is("cancelled_at", null).gt("expires_at", new Date().toISOString())
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return mapRows(data);
+}
+async function cancelStaffInvite(id) {
+  const { error } = await sb().from("staff_invites").update({ cancelled_at: new Date().toISOString() }).eq("id", id);
+  if (error) throw error;
+}
+async function updateManager(userId, patch) {
+  const { data, error } = await sb().from("profiles").update(toSnake(patch)).eq("user_id", userId).select();
+  if (error) throw error;
+  if (!data || !data.length) throw new Error("Could not save. Is this still a manager?");
+}
+async function inviteInfo(code) {
+  const data = await rpc("invite_info", { p_code: code });
+  return data && data.length ? mapRow(data[0]) : null;
+}
+/* Sign-up carries the invite code; the database makes the manager profile and
+   confirms the email (the owner vouched), so the password works at once. */
+async function joinWithInvite(code, email, password) {
+  const { error } = await sb().auth.signUp({ email, password, options: { data: { invite: code } } });
+  if (error) throw new AuthError(error.message);
+  return signInPassword(email, password);
 }
 
 /* ---------- D4 meter-photo evidence ---------- */
@@ -439,6 +473,7 @@ const api = {
   fetchAlertRule, saveAlertRule,
   photoUrl, matchFace, uploadFaceReference, uploadTenantDoc, uploadMeterPhoto, docUrl, saveAadhaarQr, fetchAadhaarQr,
   startSync, stopSync, markSynced, onConnectionChange,
+  staffList, createStaffInvite, staffInvites, cancelStaffInvite, updateManager, inviteInfo, joinWithInvite,
   classifyError, describeSaveError,
   /* test hook: drop the cached client so a test can inject a fresh stub */
   __resetClient: () => { _client = null; },

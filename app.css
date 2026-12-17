@@ -618,3 +618,17 @@ body.has-bottomnav #tabs button.active { color: var(--brand-strong); }
 .login-tabs .btn { border: 0; background: none; box-shadow: none; color: var(--mute); }
 .login-tabs .btn.active { background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
 .login-pane .btn.primary, .login-card form .btn.primary { width: 100%; min-height: 48px; font-size: var(--fs-md); }
+/* managers */
+.checks { display: grid; gap: 4px; }
+.checkline.big { min-height: 44px; padding: 4px 2px; }
+.checkline.big input { width: 24px; height: 24px; }
+.checkline.big label { font-size: var(--fs-md); flex: 1; cursor: pointer; }
+.mgrinvite { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+.mgrinvite .d { display: block; color: var(--mute); font-size: var(--fs-sm); }
+.mgrinvite .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.profilehead { display: flex; gap: 14px; align-items: flex-start; }
+.profilehead .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.profilehead .grow h2 { margin: 0; }
+.profilehead .d { color: var(--mute); font-size: var(--fs-sm); }
+.profilehead .actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.kvline .d { color: var(--mute); font-size: var(--fs-xs); white-space: nowrap; }

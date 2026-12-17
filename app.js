@@ -316,6 +316,13 @@ function render() {
   renderNav();
   renderUserChip();
   renderScopePicker(); renderSearchButton();
+  if (currentTab === "join") { // an invite link opened while already signed in
+    const c = h('<div class="card"><h2>You are already signed in</h2><p class="sub">This link is for a new manager. Sign out first if you want to use it on this phone.</p>' +
+      '<div class="actions"><button class="btn primary">Sign out</button><a class="btn" href="#/dash">Go to Home</a></div></div>');
+    c.querySelector("button").addEventListener("click", signOutAndReload);
+    view.appendChild(c);
+    return;
+  }
   if (!ROUTES.canAccess(profile.role, currentTab)) {
     notPermitted(view, currentTab);
   } else {

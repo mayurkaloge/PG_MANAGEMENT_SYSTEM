@@ -40,13 +40,14 @@ const ROUTE_ROLES = {
   report: ["owner", "manager"],
   history: ["owner", "manager"],
   settings: ["owner"],
+  managers: ["owner"],
   more: ["owner", "manager"],
 };
 
 /* Nav bar contents per role — dashboards are single screens; everything else
    is a drill-down, not a parallel tab. The tenant stays on one screen. */
 const ROLE_NAV = {
-  owner: ["dash", "rent", "tenants", "properties", "report", "bookings", "electricity", "meals", "complaints", "staff", "money", "history", "settings"],
+  owner: ["dash", "rent", "tenants", "properties", "report", "bookings", "electricity", "meals", "complaints", "staff", "managers", "money", "history", "settings"],
   manager: ["dash", "camera", "rent", "tenants", "properties", "report", "bookings", "electricity", "meals", "complaints", "staff", "history"],
   tenant: ["dash"],
 };
@@ -61,19 +62,20 @@ const PRIMARY_NAV = {
 };
 const NAV_ICONS = {
   dash: "🏠", report: "📊", camera: "📷", properties: "🏢", bookings: "📝", tenants: "👥", rent: "₹",
-  electricity: "⚡", meals: "🍽️", complaints: "🔧", staff: "🧑‍🍳", money: "📊", history: "🕘", settings: "⚙️", more: "☰",
+  electricity: "⚡", meals: "🍽️", complaints: "🔧", staff: "🧑‍🍳", money: "📊", history: "🕘", settings: "⚙️", managers: "🧑‍💼", more: "☰",
 };
 const NAV_HELP = {
   camera: "Tenant attendance by face", report: "Month summary to share or print", bookings: "People asking for a bed", electricity: "Meter photos and bills",
   meals: "Menu and plates for today", complaints: "Repairs and problems", staff: "Attendance and salaries",
   money: "Income, expenses, profit", history: "Every change, who and when", settings: "PG details, backup",
+  managers: "Add managers, choose their PGs",
 };
 
 const NAV_LABELS = {
   more: "More",
   dash: "Home", report: "Monthly report", camera: "Camera", properties: "PGs", bookings: "Enquiries", tenants: "Tenants",
   rent: "Rent", electricity: "Electricity", meals: "Food", complaints: "Repairs",
-  staff: "Staff", money: "Money (P & L)", history: "History", settings: "Settings",
+  staff: "Staff", money: "Money (P & L)", history: "History", settings: "Settings", managers: "Managers",
 };
 
 function canAccess(role, viewId) {

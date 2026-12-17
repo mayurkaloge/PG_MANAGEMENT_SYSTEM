@@ -16,6 +16,8 @@ function signOutAndReload() {
 
 /* ---------- login screen ---------- */
 function renderLogin(root, notice) {
+  const join = (location.hash || "").match(/^#\/join\/([A-Za-z0-9]+)/);
+  if (join && !notice) return renderJoin(root, join[1]);
   const outer = h('<div class="login-wrap"><div class="login-card card"></div></div>');
   const wrap = outer.querySelector(".login-card"); // everything goes inside the one card
   wrap.appendChild(h('<div class="login-brand"><img src="logo.svg" alt="" width="64" height="64"><div><div class="lb-name">PG Manager</div>' +
@@ -117,6 +119,12 @@ function bootAuthenticated() {
     if (!profile) {
       renderLogin(view, "Signed in, but this account has no profile yet. Ask the PG owner to provision it.");
       return;
+    }
+    if (profile.role === "manager" && profile.active === false) {
+      return api.signOut().then(() => renderLogin(view, "The PG owner has switched off your access. Call them if this is a mistake."));
+    }
+    if (profile.role === "tenant" && !profile.tenantId) {
+      return api.signOut().then(() => renderLogin(view, "This account is not linked to any PG yet. Ask the PG owner to add you."));
     }
     setSignedIn(true);
     return loadFromServer().then(() => {
