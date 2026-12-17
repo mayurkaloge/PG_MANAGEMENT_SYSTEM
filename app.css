@@ -632,3 +632,4 @@ body.has-bottomnav #tabs button.active { color: var(--brand-strong); }
 .profilehead .d { color: var(--mute); font-size: var(--fs-sm); }
 .profilehead .actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .kvline .d { color: var(--mute); font-size: var(--fs-xs); white-space: nowrap; }
+label small, .field small { font-size: var(--fs-xs); font-weight: 400; color: var(--mute); }
