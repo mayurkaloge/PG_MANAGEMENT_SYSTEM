@@ -60,11 +60,10 @@ Views.ownerDash = (root) => {
   const unverified = activeTenants().filter((t) => t.aadhaarStatus !== "verified" || t.policeStatus !== "verified").length;
   const newEnq = db.bookings.filter((b) => b.status === "new").length;
   const empty = Math.max(0, occ.total - occ.used);
-  const hour = new Date().getHours();
-  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const hello = greeting();
 
   const wrap = h("<div></div>");
-  wrap.appendChild(h('<p class="greet"><b>' + esc(hello) + "</b> · " + esc(new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })) + "</p>"));
+  wrap.appendChild(h('<p class="greet"><b>' + esc(hello) + "</b> · " + esc(new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Kolkata" })) + "</p>"));
   wrap.appendChild(statStrip([
     { v: fmtINR(collected), k: "collected", cls: "good", onClick: () => goFiltered("rent", "paid") },
     { v: fmtINR(due), k: unpaid.length + " not paid yet", cls: due ? "bad" : "good", onClick: () => goFiltered("rent", "unpaid") },
@@ -118,11 +117,10 @@ Views.managerDash = (root) => {
   const staffLeft = db.staff.filter((s) => s.active && !db.attendance.find((a) => a.staffId === s.id && a.date === today)).length;
   const unverified = activeTenants().filter((t) => t.aadhaarStatus !== "verified" || t.policeStatus !== "verified").length;
   const newEnq = db.bookings.filter((b) => b.status === "new").length;
-  const hour = new Date().getHours();
-  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const hello = greeting();
 
   const wrap = h("<div></div>");
-  wrap.appendChild(h('<p class="greet"><b>' + esc(hello) + "</b> · " + esc(new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })) + "</p>"));
+  wrap.appendChild(h('<p class="greet"><b>' + esc(hello) + "</b> · " + esc(new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Kolkata" })) + "</p>"));
   wrap.appendChild(statStrip([
     { v: fmtINR(due), k: unpaid.length + " not paid yet", cls: due ? "bad" : "good", onClick: () => goFiltered("rent", "unpaid") },
     { v: empty, k: "empty beds", cls: empty ? "warn" : "good", href: "#/properties" },
@@ -139,6 +137,12 @@ Views.managerDash = (root) => {
   wrap.appendChild(ex);
   root.appendChild(wrap);
 };
+
+/* Greeting by India time, whatever zone the phone or PC is set to */
+function greeting() {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hourCycle: "h23", timeZone: "Asia/Kolkata" }).format(new Date()));
+  return hour >= 4 && hour < 12 ? "Good morning" : hour >= 12 && hour < 17 ? "Good afternoon" : "Good evening";
+}
 
 /* Big tappable job rows: number, what it is, one hint, › */
 function todoRows(tl, jobs, emptyText) {
