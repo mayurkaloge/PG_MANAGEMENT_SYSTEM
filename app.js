@@ -593,7 +593,7 @@ function agreementForm(t, ag, done) {
 
 function checkOut(t, done) {
   openForm("Check out — " + t.name, [
-    { key: "leftOn", label: "Check-out date", type: "date", value: todayISO(), required: true },
+    { key: "leftOn", label: "Check-out date", type: "date", value: t.leavingOn && t.leavingOn <= todayISO() ? t.leavingOn : todayISO(), required: true },
     { key: "dues", label: "Pending dues cleared?", type: "select", options: [{ value: "yes", label: "Yes, no dues" }, { value: "adjust", label: "Adjust from deposit" }] },
   ], {}, (v) => {
     const steps = [

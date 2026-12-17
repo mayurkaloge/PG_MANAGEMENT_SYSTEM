@@ -616,7 +616,8 @@ function bedCard(bed, prop, room) {
     const pl = db.rent.find((x) => x.tenantId === t.id && x.month === thisMonth());
     const paid = pl && (pl.status === "paid" || Number(pl.paidAmount) >= Number(pl.due));
     who.appendChild(h('<a class="person" href="#/tenants/' + esc(t.id) + '">' + avatar(t, 36) +
-      '<span><span class="t">' + esc(t.name) + '</span><span class="d">' + (paid ? "Rent paid" : "Rent not paid") + " · since " + fmtDate(t.joinedOn) + "</span></span></a>"));
+      '<span><span class="t">' + esc(t.name) + '</span><span class="d">' + (paid ? "Rent paid" : "Rent not paid") + " · since " + fmtDate(t.joinedOn) + "</span>" +
+      (t.leavingOn ? '<span class="d warntext">' + esc(leavingWords(t)) + "</span>" : "") + "</span></a>"));
   } else if (s === "empty") {
     const b = h('<button class="btn primary small">+ Add tenant here</button>');
     b.addEventListener("click", () => addTenantForm({ propId: prop.id, bedId: bed.id }));
@@ -769,6 +770,7 @@ Views.tenants = (root, args) => {
   const unverified = active.filter((t) => t.aadhaarStatus !== "verified" || t.policeStatus !== "verified");
   const mk = thisMonth();
   const unpaid = active.filter((t) => { const r = db.rent.find((x) => x.tenantId === t.id && x.month === mk); return !r || Number(r.paidAmount) < Number(r.due); });
+  const leaving = leavingTenants();
   const tools = h('<div class="card tools"></div>');
   const list = h('<div class="card list"></div>');
   if (db.tenants.length > 5) tools.appendChild(searchBox({
@@ -788,9 +790,10 @@ Views.tenants = (root, args) => {
       { id: "active", label: "Staying now", count: active.length },
       { id: "unpaid", label: "Rent not paid", count: unpaid.length },
       { id: "unverified", label: "Not verified", count: unverified.length },
+      { id: "leaving", label: "Leaving soon", count: leaving.length },
       { id: "left", label: "Moved out", count: db.tenants.length - active.length },
     ], mem.filter, (id) => { mem.filter = id; paint(); }));
-    const pool = { active, unpaid, unverified, left: db.tenants.filter((t) => t.status !== "active") }[mem.filter] || active;
+    const pool = { active, unpaid, unverified, leaving, left: db.tenants.filter((t) => t.status !== "active") }[mem.filter] || active;
     const rows = pool.filter((t) => { const pl = tenantPlace(t); return matches(mem.q, t.name, t.phone, pl.prop && pl.prop.name, pl.room && pl.room.name); })
       .sort((a, b) => a.name.localeCompare(b.name));
     list.innerHTML = "";
@@ -805,7 +808,7 @@ Views.tenants = (root, args) => {
       list.appendChild(h('<a class="rowlink" href="#/tenants/' + esc(t.id) + '">' + avatar(t, 40) +
         '<span class="grow"><span class="t">' + esc(t.name) + "</span>" +
         '<span class="d">' + (pl.bed ? esc(bedName(pl.bed)) : "Moved out") + " · " + esc(t.phone || "") + "</span>" +
-        '<span class="d">' + (ok ? pill("Verified", "good") : pill("Not verified", "bad")) + "</span>" +
+        '<span class="d">' + (ok ? pill("Verified", "good") : pill("Not verified", "bad")) + (t.status === "active" && t.leavingOn ? " " + pill(leavingWords(t), daysUntil(t.leavingOn) < 0 ? "bad" : "warn") : "") + "</span>" +
         '</span><span class="chev" aria-hidden="true">›</span></a>'));
     });
   }); }
@@ -834,7 +837,7 @@ function tenantProfile(root, id) {
     '<button type="button" class="photobtn" aria-label="' + (t.photoPath ? "Change photo" : "Add photo") + '">' + avatar(t, 84) +
     '<span class="cam" aria-hidden="true">📷</span></button>' +
     '<div class="grow"><h2>' + esc(t.name) + "</h2>" +
-    '<div class="d">' + (t.status === "active" ? pill("Staying now", "good") : pill("Moved out", "mute")) + "</div>" +
+    '<div class="d">' + (t.status !== "active" ? pill("Moved out", "mute") : t.leavingOn ? pill(leavingWords(t), daysUntil(t.leavingOn) < 0 ? "bad" : "warn") : pill("Staying now", "good")) + "</div>" +
     '<div class="d"><a href="tel:' + esc(t.phone) + '">📞 ' + esc(t.phone || "—") + "</a>" +
     (t.phone ? ' · <a href="https://wa.me/91' + esc(String(t.phone).replace(/\D/g, "").slice(-10)) + '" target="_blank" rel="noopener">WhatsApp</a>' : "") + "</div>" +
     (pl.bed ? '<div class="d"><a href="#/properties/' + esc(pl.prop.id) + "/" + esc(pl.room.id) + '">' + esc(bedName(pl.bed)) + "</a></div>" : "") +
@@ -845,6 +848,19 @@ function tenantProfile(root, id) {
     if (row) { save("tenants", Object.assign({}, t, { photoPath: row.path }), "update", "Photo updated: " + t.name); render(); }
   });
   wrap.appendChild(head);
+
+  /* --- notice: leaving date, with the next step --- */
+  if (t.status === "active" && t.leavingOn) {
+    const nc = h('<div class="card notice ' + (daysUntil(t.leavingOn) < 0 ? "late" : "") + '"><h3>' + esc(leavingWords(t)) + "</h3>" +
+      (t.leavingNote ? '<p class="mutetext" style="margin:0 0 8px">' + esc(t.leavingNote) + "</p>" : "") +
+      '<p class="mutetext" style="margin:0 0 8px">' + (pl.bed ? esc(bedName(pl.bed)) + " will be free after this date." : "") + "</p>" +
+      '<div class="actions"></div></div>');
+    const na = nc.querySelector(".actions");
+    if (daysUntil(t.leavingOn) <= 0) na.appendChild(btn("Check out now", () => checkOut(t, () => render()), "primary"));
+    na.appendChild(btn("Change date", () => noticeForm(t, () => render()), "small"));
+    na.appendChild(btn("Not leaving any more", () => { save("tenants", Object.assign({}, t, { leavingOn: null, leavingNote: "" }), "update", "Notice taken back: " + t.name); render(); }, "small ghost"));
+    wrap.appendChild(nc);
+  }
 
   /* --- what still needs doing: one clear list, each with its button --- */
   const todo = [];
@@ -912,9 +928,24 @@ function tenantProfile(root, id) {
   /* --- rarely used --- */
   const more = h('<div class="actions" style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 2px 20px"></div>');
   more.appendChild(btn("History", () => showHistory("tenants", t.id)));
+  if (t.status === "active" && !t.leavingOn) more.appendChild(btn("Giving notice (leaving on…)", () => noticeForm(t, () => render())));
   if (t.status === "active") more.appendChild(btn("Check out", () => checkOut(t, () => render()), "danger"));
   wrap.appendChild(more);
   root.appendChild(wrap);
+}
+
+/* Notice: the day a tenant plans to leave. They stay active until checked out. */
+function noticeForm(t, done) {
+  const d = new Date(todayISO() + "T00:00:00"); d.setDate(d.getDate() + 30);
+  const plus30 = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  openForm("Leaving date — " + t.name, [
+    { key: "leavingOn", label: "Leaving on", type: "date", required: true, value: t.leavingOn || plus30 },
+    { key: "leavingNote", label: "Why / note (optional)", placeholder: "e.g. job change, deposit to return" },
+  ], { leavingOn: t.leavingOn || plus30, leavingNote: t.leavingNote || "" }, (v) => {
+    if (v.leavingOn < t.joinedOn) { toast("Leaving date can't be before they joined (" + fmtDate(t.joinedOn) + ")."); return; }
+    save("tenants", Object.assign({}, t, { leavingOn: v.leavingOn, leavingNote: v.leavingNote || "" }), "update", "Notice: " + t.name + " leaving " + fmtDate(v.leavingOn));
+    closeModal(); done();
+  }, "Save date");
 }
 
 /* Choose what kind of document, then camera or file. */

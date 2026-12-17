@@ -63,6 +63,8 @@ Views.ownerDash = (root) => {
   const openC = db.complaints.filter((c) => c.status !== "resolved").length;
   const unverified = activeTenants().filter((t) => t.aadhaarStatus !== "verified" || t.policeStatus !== "verified").length;
   const newEnq = db.bookings.filter((b) => b.status === "new").length;
+  const pastLeave = leavingTenants(-1);
+  const soonLeave = leavingTenants(30).filter((t) => daysUntil(t.leavingOn) >= 0);
   const empty = Math.max(0, occ.total - occ.used);
 
   const wrap = h("<div></div>");
@@ -82,6 +84,8 @@ Views.ownerDash = (root) => {
     openC && { sev: "warn", n: openC, text: "repair" + (openC > 1 ? "s" : "") + " / complaint" + (openC > 1 ? "s" : "") + " open", go: () => goRoute("complaints") },
     flagged && { sev: "warn", n: flagged, text: "meter reading" + (flagged > 1 ? "s" : "") + " to check", go: () => goRoute("electricity") },
     unverified && { sev: "warn", n: unverified, text: "tenant" + (unverified > 1 ? "s" : "") + " not verified yet", sub: "Aadhaar or police", go: () => goFiltered("tenants", "unverified") },
+    pastLeave.length && { sev: "bad", n: pastLeave.length, text: pastLeave.length > 1 ? "tenants past their leaving date" : "tenant past their leaving date", sub: "Check out or change the date", go: () => goFiltered("tenants", "leaving") },
+    soonLeave.length && { sev: "warn", n: soonLeave.length, text: soonLeave.length > 1 ? "tenants leaving in the next 30 days" : "tenant leaving in the next 30 days", sub: soonLeave.length + (soonLeave.length > 1 ? " beds" : " bed") + " to fill · first on " + fmtDate(soonLeave[0].leavingOn), go: () => goFiltered("tenants", "leaving") },
     newEnq && { sev: "good", n: newEnq, text: "new enquir" + (newEnq > 1 ? "ies" : "y") + " for a bed", go: () => goRoute("bookings") },
   ].filter(Boolean);
   jobs.forEach((j) => {
@@ -122,6 +126,8 @@ Views.managerDash = (root) => {
   const staffLeft = db.staff.filter((s) => s.active && !db.attendance.find((a) => a.staffId === s.id && a.date === today)).length;
   const unverified = activeTenants().filter((t) => t.aadhaarStatus !== "verified" || t.policeStatus !== "verified").length;
   const newEnq = db.bookings.filter((b) => b.status === "new").length;
+  const pastLeave = leavingTenants(-1);
+  const soonLeave = leavingTenants(30).filter((t) => daysUntil(t.leavingOn) >= 0);
 
   const wrap = h("<div></div>");
   wrap.appendChild(statStrip([
@@ -135,6 +141,8 @@ Views.managerDash = (root) => {
     openC && { sev: "warn", n: openC, text: "repair" + (openC > 1 ? "s" : "") + " / complaint" + (openC > 1 ? "s" : "") + " open", go: () => goRoute("complaints") },
     meterLeft && { sev: "warn", n: meterLeft, text: meterLeft > 1 ? "rooms need a meter photo" : "room needs a meter photo", sub: "Tap to pick a room and take the photo", go: () => meterPhotoFlow() },
     unverified && { sev: "warn", n: unverified, text: "tenant" + (unverified > 1 ? "s" : "") + " not verified yet", sub: "Collect Aadhaar / police form", go: () => goFiltered("tenants", "unverified") },
+    pastLeave.length && { sev: "bad", n: pastLeave.length, text: pastLeave.length > 1 ? "tenants past their leaving date" : "tenant past their leaving date", sub: "Check out or change the date", go: () => goFiltered("tenants", "leaving") },
+    soonLeave.length && { sev: "warn", n: soonLeave.length, text: soonLeave.length > 1 ? "tenants leaving in the next 30 days" : "tenant leaving in the next 30 days", sub: soonLeave.length + (soonLeave.length > 1 ? " beds" : " bed") + " to fill · first on " + fmtDate(soonLeave[0].leavingOn), go: () => goFiltered("tenants", "leaving") },
     newEnq && { sev: "good", n: newEnq, text: "new enquir" + (newEnq > 1 ? "ies" : "y") + " for a bed", go: () => goRoute("bookings") },
   ], "✅ All done. Nothing pending today.");
   wrap.appendChild(ex);

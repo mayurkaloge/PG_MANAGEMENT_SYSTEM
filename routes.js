@@ -37,6 +37,7 @@ const ROUTE_ROLES = {
   complaints: ["owner", "manager"],
   staff: ["owner", "manager"],
   money: ["owner"],
+  report: ["owner", "manager"],
   history: ["owner", "manager"],
   settings: ["owner"],
   more: ["owner", "manager"],
@@ -45,8 +46,8 @@ const ROUTE_ROLES = {
 /* Nav bar contents per role — dashboards are single screens; everything else
    is a drill-down, not a parallel tab. The tenant stays on one screen. */
 const ROLE_NAV = {
-  owner: ["dash", "rent", "tenants", "properties", "bookings", "electricity", "meals", "complaints", "staff", "money", "history", "settings"],
-  manager: ["dash", "camera", "rent", "tenants", "properties", "bookings", "electricity", "meals", "complaints", "staff", "history"],
+  owner: ["dash", "rent", "tenants", "properties", "report", "bookings", "electricity", "meals", "complaints", "staff", "money", "history", "settings"],
+  manager: ["dash", "camera", "rent", "tenants", "properties", "report", "bookings", "electricity", "meals", "complaints", "staff", "history"],
   tenant: ["dash"],
 };
 
@@ -59,18 +60,18 @@ const PRIMARY_NAV = {
   tenant: [],
 };
 const NAV_ICONS = {
-  dash: "🏠", camera: "📷", properties: "🏢", bookings: "📝", tenants: "👥", rent: "₹",
+  dash: "🏠", report: "📊", camera: "📷", properties: "🏢", bookings: "📝", tenants: "👥", rent: "₹",
   electricity: "⚡", meals: "🍽️", complaints: "🔧", staff: "🧑‍🍳", money: "📊", history: "🕘", settings: "⚙️", more: "☰",
 };
 const NAV_HELP = {
-  camera: "Tenant attendance by face", bookings: "People asking for a bed", electricity: "Meter photos and bills",
+  camera: "Tenant attendance by face", report: "Month summary to share or print", bookings: "People asking for a bed", electricity: "Meter photos and bills",
   meals: "Menu and plates for today", complaints: "Repairs and problems", staff: "Attendance and salaries",
   money: "Income, expenses, profit", history: "Every change, who and when", settings: "PG details, backup",
 };
 
 const NAV_LABELS = {
   more: "More",
-  dash: "Home", camera: "Camera", properties: "PGs", bookings: "Enquiries", tenants: "Tenants",
+  dash: "Home", report: "Monthly report", camera: "Camera", properties: "PGs", bookings: "Enquiries", tenants: "Tenants",
   rent: "Rent", electricity: "Electricity", meals: "Food", complaints: "Repairs",
   staff: "Staff", money: "Money (P & L)", history: "History", settings: "Settings",
 };

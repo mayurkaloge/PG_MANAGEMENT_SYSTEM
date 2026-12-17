@@ -488,6 +488,20 @@ function earlierOwed(tenantId, month) {
   return db.rent.filter((r) => r.tenantId === tenantId && r.month < month && rentBalance(r) > 0)
     .sort((a, b) => a.month.localeCompare(b.month));
 }
+/* Notice: active tenants with a leaving date. Days are counted from today
+   (negative = the date has passed and they are still marked as staying). */
+function daysUntil(iso) { return Math.round((new Date(iso + "T00:00:00") - new Date(todayISO() + "T00:00:00")) / 86400000); }
+function leavingTenants(withinDays) {
+  return db.tenants.filter((t) => t.status === "active" && t.leavingOn && (withinDays == null || daysUntil(t.leavingOn) <= withinDays))
+    .sort((a, b) => a.leavingOn.localeCompare(b.leavingOn));
+}
+function leavingWords(t) {
+  const d = daysUntil(t.leavingOn);
+  if (d < 0) return "Was leaving " + fmtDate(t.leavingOn) + " · check out now";
+  if (d === 0) return "Leaving today";
+  if (d === 1) return "Leaving tomorrow";
+  return "Leaving " + fmtDate(t.leavingOn) + " (in " + d + " days)";
+}
 function isOverdue(rec) {
   return rec.status !== "paid" && rentBalance(rec) > 0 && rec.dueDate < todayISO();
 }
