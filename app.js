@@ -266,7 +266,7 @@ function render() {
   const routeArgs = parts.slice(1);
   renderNav();
   renderUserChip();
-  renderScopePicker();
+  renderScopePicker(); renderSearchButton();
   if (!ROUTES.canAccess(profile.role, currentTab)) {
     notPermitted(view, currentTab);
   } else {
@@ -413,7 +413,7 @@ function agreementForm(t, ag, done) {
   if (ag) { // view existing signed agreement
     const body = h('<div class="receipt"></div>');
     body.innerHTML =
-      '<div class="rrow"><span>Tenant</span><span>' + esc(t.name) + "</span></div>" +
+      '<div class="rrow"><span>Tenant</span><span>' + tenantLink(t.id) + "</span></div>" +
       '<div class="rrow"><span>Period</span><span>' + fmtDate(ag.startDate) + " → " + fmtDate(ag.endDate) + "</span></div>" +
       '<div class="rrow"><span>Rent / month</span><span>' + fmtINR(ag.rent) + "</span></div>" +
       '<div class="rrow"><span>Deposit</span><span>' + fmtINR(ag.deposit) + "</span></div>" +
@@ -508,7 +508,7 @@ Views.rent = (root) => {
         : r.waiverStatus === "pending" ? pill(fmtINR(r.waiverAmount) + " pending", "warn")
         : r.waiverStatus === "approved" ? pill("−" + fmtINR(r.waiverAmount), "good")
         : pill("rejected", "bad");
-      const tr = h("<tr><td>" + esc(t ? t.name : "?") + "</td>" +
+      const tr = h("<tr><td>" + (t ? tenantLink(t.id) : "?") + "</td>" +
         '<td class="num">' + fmtINR(r.due) + "</td>" +
         "<td>" + wv + "</td>" +
         '<td class="num"><b>' + fmtINR(bal) + "</b></td>" +
@@ -650,7 +650,7 @@ Views.electricity = (root) => {
       actions.push('<button class="btn small primary" data-act="charge">Post charge</button>');
     }
     const card = h('<div class="card"><div class="item"><div class="grow">' +
-      '<div class="t">' + esc(room ? room.name : "?") + " · " + fmtMonth(rd.month) + " " + statusPill + "</div>" +
+      '<div class="t">' + (room ? roomLink(room.id) : "?") + " · " + fmtMonth(rd.month) + " " + statusPill + "</div>" +
       '<div class="d">Meter ' + rd.prev + " → " + rd.curr + " · " + bill.units + " units @ " + fmtINR(rd.rate) + "/unit = <b>" + fmtINR(bill.amount) + "</b></div>" +
       '<div class="d">' + bill.occupants + " occupied bed" + (bill.occupants === 1 ? "" : "s") + " → <b>" + fmtINR(bill.perHead) + "</b> per tenant</div>" +
       evidenceBit + flaggedBit +
@@ -760,7 +760,7 @@ Views.meals = (root) => {
   ["breakfast", "lunch", "dinner"].forEach((meal) => {
     const list = todays.filter((x) => x.meal === meal);
     const line = h('<div class="item"><div class="grow"><div class="t">' + meal.toUpperCase() + " · " + list.length + " plate" + (list.length === 1 ? "" : "s") + "</div>" +
-      '<div class="d">' + (list.length ? esc(list.map((x) => displayName("tenants", x.tenantId)).join(", ")) : "no bookings") + "</div></div></div>");
+      '<div class="d">' + (list.length ? list.map((x) => tenantLink(x.tenantId)).join(", ") : "no bookings") + "</div></div></div>");
     bb.appendChild(line);
   });
   bookCard.querySelector("#addBook").addEventListener("click", () => {
@@ -832,7 +832,7 @@ Views.complaints = (root) => {
   list.forEach((c) => {
     const card = h('<div class="card"><div class="item"><div class="grow">' +
       '<div class="t">' + esc(c.title) + " " + pill(c.status === "in_progress" ? "in progress" : c.status, c.status === "resolved" ? "good" : c.status === "open" ? "bad" : "warn") + " " + pill(c.priority + " priority", c.priority === "high" ? "bad" : "mute") + "</div>" +
-      '<div class="d">' + (c.tenantId ? "by " + esc(displayName("tenants", c.tenantId)) + " · " : "") + "opened " + fmtDate(c.openedOn) +
+      '<div class="d">' + (c.tenantId ? "by " + tenantLink(c.tenantId) + " · " : "") + (c.propId && db.properties.length > 1 ? propLink(c.propId) + " · " : "") + "opened " + fmtDate(c.openedOn) +
       (c.resolvedOn ? " · resolved " + fmtDate(c.resolvedOn) : "") + "</div>" +
       (c.details ? '<div class="d">' + esc(c.details) + "</div>" : "") +
       (c.notes && c.notes.length ? '<div class="d">' + c.notes.map((n) => "💬 " + esc(n.text)).join("<br>") + "</div>" : "") +

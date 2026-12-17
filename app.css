@@ -432,3 +432,14 @@ button.btn.big { min-height: 56px; font-size: 16px; }
 }
 .faces figcaption { font-size: 13px; color: var(--mute); margin-top: 4px; }
 .ask { font-weight: 700; font-size: 16px; margin: 10px 0; }
+
+/* ---------- links + search everywhere ---------- */
+a.xlink { color: var(--brand); font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.gs-input { width: 100%; font-size: 17px; padding: 12px 14px; border-radius: 12px; border: 2px solid var(--brand); background: var(--card); color: var(--ink); }
+.gs-scope { margin: 8px 2px 0; }
+.gs-results { margin-top: 10px; max-height: 60vh; overflow: auto; }
+.gs-group { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--mute); margin: 12px 2px 4px; }
+.gs-item { display: flex; flex-direction: column; padding: 10px 12px; min-height: 48px; border-radius: 10px; text-decoration: none; color: var(--ink); border: 1px solid var(--line); margin-bottom: 6px; }
+.gs-item:hover, .gs-item:focus { background: var(--brand-soft); outline: none; }
+.gs-item .t { font-weight: 600; }
+.gs-item .d { font-size: 13px; color: var(--mute); }

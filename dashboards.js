@@ -133,7 +133,7 @@ Views.managerDash = (root) => {
     const fb = fc.querySelector("#flagBody");
     flagged.forEach((rd) => {
       const room = byId("rooms", rd.roomId);
-      const line = h('<div class="item"><div class="grow"><div class="t">' + esc(room ? room.name : "?") + " · " + fmtMonth(rd.month) + "</div>" +
+      const line = h('<div class="item"><div class="grow"><div class="t">' + (room ? roomLink(room.id) : "?") + " · " + fmtMonth(rd.month) + "</div>" +
         '<div class="d">meter ' + rd.prev + " → " + rd.curr + (rd.confidence != null ? " · OCR confidence " + Math.round(rd.confidence * 100) + "%" : "") + "</div></div>" +
         '<div class="actions"><button class="btn small primary rv">Review</button></div></div>');
       line.querySelector(".rv").addEventListener("click", () => goRoute("electricity"));
