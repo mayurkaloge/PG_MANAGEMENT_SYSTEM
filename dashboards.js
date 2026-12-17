@@ -39,70 +39,66 @@ Views.dash = (root) => {
   return Views.tenantDash(root);
 };
 
+/* Open a list already filtered, e.g. Rent → "Not paid". */
+function goFiltered(route, filter) {
+  if (typeof pageMem === "function") { const m = pageMem(route); m.filter = filter; m.q = ""; }
+  goRoute(route);
+}
+
 Views.ownerDash = (root) => {
   ensureMonthRecords(thisMonth());
   const mk = thisMonth();
-  const prevMk = monthKey(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 15));
   const occ = occupancy();
   const collected = collectedFor(mk);
-  const prevCollected = collectedFor(prevMk);
   const due = Math.max(0, expectedFor(mk) - collected);
-  const od = overdueRent();
+  const rows = db.rent.filter((r) => r.month === mk);
+  const unpaid = rows.filter((r) => rentBalance(r) > 0);
+  const late = unpaid.filter((r) => isOverdue(r));
   const flagged = db.readings.filter((r) => r.status === "flagged").length;
-  const waivers = db.rent.filter((r) => r.waiverStatus === "pending").length;
-  const delta = prevCollected ? Math.round(((collected - prevCollected) / prevCollected) * 100) : null;
+  const asks = rows.filter((r) => r.waiverStatus === "pending").length;
+  const openC = db.complaints.filter((c) => c.status !== "resolved").length;
+  const unverified = activeTenants().filter((t) => t.aadhaarStatus !== "verified" || t.policeStatus !== "verified").length;
+  const newEnq = db.bookings.filter((b) => b.status === "new").length;
+  const empty = Math.max(0, occ.total - occ.used);
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   const wrap = h("<div></div>");
-  wrap.appendChild(h(dashHeader(db.settings.pgName + " · " + fmtMonth(mk), "Owner view · " + new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })) +
-    '<div class="grid2 wide">' +
-    '<div class="stat good"><div class="v">' + fmtINR(collected) + '</div><div class="k">collected</div></div>' +
-    '<div class="stat warn"><div class="v">' + fmtINR(due) + '</div><div class="k">due</div></div>' +
-    '<div class="stat"><div class="v">' + occ.used + "/" + occ.total + '</div><div class="k">occupancy · ' + occ.pct + "%</div></div>" +
-    '<div class="stat ' + (delta == null || delta >= 0 ? "good" : "bad") + '"><div class="v">' + (delta == null ? "—" : (delta >= 0 ? "+" : "") + delta + "%") + '</div><div class="k">collected vs ' + fmtMonth(prevMk) + "</div></div>" +
-    "</div></div>"
-  ));
+  wrap.appendChild(h(dashHeader(hello, new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }) + " · " + fmtMonth(mk) + " rent") + "</div>"));
+  wrap.appendChild(statStrip([
+    { v: fmtINR(collected), k: "collected", cls: "good", onClick: () => goFiltered("rent", "paid") },
+    { v: fmtINR(due), k: unpaid.length + " not paid yet", cls: due ? "bad" : "good", onClick: () => goFiltered("rent", "unpaid") },
+    { v: occ.used + "/" + occ.total, k: "beds filled", href: "#/properties" },
+    { v: empty, k: "empty beds", cls: empty ? "warn" : "good", href: "#/properties" },
+  ]));
 
-  // exceptions — every row drills down
-  const ex = h('<div class="card"><h2>Needs attention</h2><div class="exc-list"></div></div>');
-  const exList = ex.querySelector(".exc-list");
-  const rows = [
-    od.n ? { sev: "bad", label: "Overdue rent", detail: od.n + " tenant" + (od.n > 1 ? "s" : "") + " · " + fmtINR(od.amt), route: "rent" } : null,
-    flagged ? { sev: "warn", label: "Readings flagged", detail: flagged + " to review", route: "electricity" } : null,
-    waivers ? { sev: "warn", label: "Waivers waiting", detail: waivers + " awaiting approval", route: "rent" } : null,
-  ].concat(buildDigest().map((a) => ({ sev: a.sev, label: a.label, detail: "", route: a.tab })));
-  const seen = {};
-  let any = false;
-  rows.forEach((r) => {
-    if (!r || seen[r.label]) return;
-    seen[r.label] = true; any = true;
-    const line = h('<div class="alert-line"><span class="dot ' + r.sev + '"></span><span>' + esc(r.label) + (r.detail ? ' <span class="mutetext">' + esc(r.detail) + "</span>" : "") + "</span></div>");
-    line.addEventListener("click", () => goRoute(r.route));
-    exList.appendChild(line);
+  // one list of jobs, each a big row that opens the right list
+  const ex = h('<div class="card"><h2>Needs attention</h2><div class="todolist"></div></div>');
+  const tl = ex.querySelector(".todolist");
+  const jobs = [
+    late.length && { sev: "bad", n: late.length, text: "tenant" + (late.length > 1 ? "s" : "") + " late with rent", sub: fmtINR(late.reduce((a, r) => a + rentBalance(r), 0)) + " pending", go: () => goFiltered("rent", "unpaid") },
+    asks && { sev: "warn", n: asks, text: "discount request" + (asks > 1 ? "s" : "") + " to approve", go: () => goFiltered("rent", "asks") },
+    openC && { sev: "warn", n: openC, text: "repair" + (openC > 1 ? "s" : "") + " / complaint" + (openC > 1 ? "s" : "") + " open", go: () => goRoute("complaints") },
+    flagged && { sev: "warn", n: flagged, text: "meter reading" + (flagged > 1 ? "s" : "") + " to check", go: () => goRoute("electricity") },
+    unverified && { sev: "warn", n: unverified, text: "tenant" + (unverified > 1 ? "s" : "") + " not verified yet", sub: "Aadhaar or police", go: () => goFiltered("tenants", "unverified") },
+    newEnq && { sev: "good", n: newEnq, text: "new enquir" + (newEnq > 1 ? "ies" : "y") + " for a bed", go: () => goRoute("bookings") },
+  ].filter(Boolean);
+  jobs.forEach((j) => {
+    const row = h('<button type="button" class="todorow sev-' + j.sev + '"><span class="tn">' + j.n + '</span><span class="grow"><span class="tt">' + esc(j.text) + "</span>" +
+      (j.sub ? '<span class="ts">' + esc(j.sub) + "</span>" : "") + '</span><span class="chev" aria-hidden="true">›</span></button>');
+    row.addEventListener("click", j.go);
+    tl.appendChild(row);
   });
-  // OD-2 Deliverable C: a first-run owner (zero properties) gets the guided
-  // checklist in place of the "nothing needs attention" line. It is a
-  // rendering of data the dashboard already queries — no new surface, and it
-  // disappears the moment a property exists.
   const checklist = onboardingChecklistHTML(db);
   if (checklist) {
     const oc = h('<div class="onboardingcard">' + checklist + "</div>");
     oc.querySelectorAll(".onboarding-step").forEach((line) => {
       line.addEventListener("click", () => goRoute(line.getAttribute("data-route")));
     });
-    exList.appendChild(oc);
+    tl.appendChild(oc);
   }
-  if (!any && !checklist) exList.appendChild(h('<div class="empty">✅ Nothing needs attention today.</div>'));
+  if (!jobs.length && !checklist) tl.appendChild(h('<div class="empty">✅ All done. Nothing needs you today.</div>'));
   wrap.appendChild(ex);
-
-  // shortcuts
-  const quick = h('<div class="card"><h2>Jump to</h2><div class="actions" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>');
-  const qa = quick.querySelector(".actions");
-  [["Record a payment", "rent", "primary"], ["Mark staff attendance", "staff", ""], ["Check meter readings", "electricity", ""], ["Profit & loss", "money", ""]].forEach((q) => {
-    const b = h('<button class="btn ' + q[2] + '">' + q[0] + "</button>");
-    b.addEventListener("click", () => goRoute(q[1]));
-    qa.appendChild(b);
-  });
-  wrap.appendChild(quick);
   root.appendChild(wrap);
 };
 

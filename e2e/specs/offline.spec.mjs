@@ -10,6 +10,7 @@
 
 import { test, expect } from "../harness/measure.mjs";
 import { loginStaff } from "../harness/login.mjs";
+import { goSection, sectionLabels } from "../harness/nav.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -32,7 +33,7 @@ test("a write made offline queues, shows optimistic state, then lands on reconne
   expect(before.data).toEqual([]);
 
   await page.context().setOffline(true);
-  await page.locator('#tabs button[data-tab="complaints"]').click();
+  await goSection(page, "complaints");
   await page.getByRole("button", { name: "Log complaint" }).click();
   await page.fill('input[name="title"]', offlineTitle());
   /* attach the complaint to tenant A: the live complaints_select policy only
@@ -86,7 +87,7 @@ test("a write made offline queues, shows optimistic state, then lands on reconne
   await expect(page.getByText("Queued changes synced.")).toBeVisible({ timeout: 9000 });
   await page.reload();
   await page.locator("#view .card").first().waitFor();
-  await page.locator('#tabs button[data-tab="complaints"]').click();
+  await goSection(page, "complaints");
   await expect(page.locator("#view")).toContainText(offlineTitle());
   const drained = await page.evaluate(() => JSON.parse(localStorage.getItem("pgm-write-queue-v1") || "[]"));
   expect(drained, "queue must be empty after replay").toEqual([]);
@@ -99,7 +100,7 @@ test("a queued write that lost a race is dropped with a visible conflict, not ap
   flow.expectedConsoleError(OFFLINE_NOISE);
   await loginStaff(page, tw, "manager");
 
-  await page.locator('#tabs button[data-tab="tenants"]').click();
+  await goSection(page, "tenants");
   /* Edit the exact tenant the service patch below will race against — the
      list card order is not a stable contract across runs, so anchor on the
      tenant's phone, not `.first()` (a wrong card renames a different row

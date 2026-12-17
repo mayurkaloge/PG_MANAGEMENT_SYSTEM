@@ -10,11 +10,12 @@
 
 import { test, expect } from "../harness/measure.mjs";
 import { loginStaff, installVisionStub, syntheticFaceForSeed, syntheticUnknownFace } from "../harness/login.mjs";
+import { goSection, sectionLabels } from "../harness/nav.mjs";
 
 test.describe.configure({ mode: "serial" });
 
 async function openCamera(page, tw) {
-  await page.locator('#tabs button[data-tab="camera"]').click();
+  await goSection(page, "camera");
   await page.locator("#view").waitFor();
   await page.getByRole("button", { name: "Open camera" }).click();
   /* the review card is the camera's first rendered output — the stub face

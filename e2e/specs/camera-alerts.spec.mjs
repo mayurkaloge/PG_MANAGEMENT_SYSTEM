@@ -10,11 +10,12 @@
 
 import { test, expect } from "../harness/measure.mjs";
 import { loginStaff } from "../harness/login.mjs";
+import { goSection, sectionLabels } from "../harness/nav.mjs";
 
 test.describe.configure({ mode: "serial" });
 
 async function openSettings(page) {
-  await page.locator('#tabs button[data-tab="settings"]').click();
+  await goSection(page, "settings");
   await page.locator("#camAlertBody").waitFor();
 }
 
@@ -76,7 +77,7 @@ test("the manager never sees the Camera alerts card — settings is owner-only",
   flow.start("manager has no camera-alerts surface");
   await loginStaff(page, tw, "manager");
   /* the nav itself must not offer settings to a manager */
-  expect(await page.locator('#tabs button[data-tab="settings"]').count()).toBe(0);
+  expect((await sectionLabels(page)).join(" ")).not.toMatch(/Settings/);
   /* and a deep link is refused by the UI guard */
   await page.goto("/#/settings");
   await expect(page.locator("#view")).toContainText(/not permitted|owner-only/i);

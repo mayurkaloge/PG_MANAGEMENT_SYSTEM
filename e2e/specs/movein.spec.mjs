@@ -12,6 +12,7 @@
 
 import { test, expect } from "../harness/measure.mjs";
 import { loginStaff } from "../harness/login.mjs";
+import { goSection, sectionLabels } from "../harness/nav.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -56,7 +57,7 @@ test("the owner moves a tenant into a vacant bed end-to-end (the manager is deni
   await loginStaff(page, tw, "owner");
   flow.step("owner sign-in — the add-tenant flow runs as owner");
 
-  await page.locator('#tabs button[data-tab="tenants"]').click();
+  await goSection(page, "tenants");
   await page.locator("#addT").click();
   await page.selectOption('select[name="propId"]', tw.property.id);
   await page.fill('input[name="name"]', e2eName());

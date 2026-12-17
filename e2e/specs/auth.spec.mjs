@@ -9,6 +9,7 @@
 import { test, expect } from "../harness/measure.mjs";
 import { loginStaff, loginTenant } from "../harness/login.mjs";
 import * as ux from "../harness/ux.mjs";
+import { goSection, sectionLabels } from "../harness/nav.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -65,7 +66,7 @@ test("owner signs in to the money-first dashboard", async ({ page, tw, flow }) =
   await expect(page.locator("#userChip")).toContainText(/owner/i);
   await expect(page.locator("#view")).toContainText("Needs attention");
   await expect(page.locator("#view")).toContainText("collected");
-  const navLabels = await page.locator("#tabs button").allInnerTexts();
+  const navLabels = await sectionLabels(page);
   flow.step("role nav: " + navLabels.join(", "));
   expect(navLabels.join(" ")).toMatch(/P & L|Money|Settings/i);
   expect(navLabels.join(" ")).not.toMatch(/Camera/i); // owner nav carries no camera tab
@@ -78,9 +79,9 @@ test("manager signs in; a foreign-role deep link is refused by the UI guard", as
   flow.step("manager email/password sign-in");
   await expect(page.locator("#userChip")).toContainText(/manager/i);
   await expect(page.locator("#view")).toContainText("Today ·");
-  const navLabels = await page.locator("#tabs button").allInnerTexts();
+  const navLabels = await sectionLabels(page);
   expect(navLabels.join(" ")).toMatch(/Camera/i);
-  expect(navLabels.join(" ")).not.toMatch(/P & L/i);
+  expect(navLabels.join(" ")).not.toMatch(/P & L|Money/i);
 
   /* the UI guard, not the router, is the first wall: deep-linking to an
      owner-only route must render the refusal card */
@@ -107,7 +108,7 @@ test("tenant signs in with phone OTP to the tenant dashboard", async ({ page, tw
   await expect(page.locator("#userChip")).toContainText(/tenant/i);
   /* the greeting renders the tenant's first name only — seed name "Twin Tenant A" */
   await expect(page.getByRole("heading", { name: "Hi, Twin", exact: true })).toBeVisible();
-  const navLabels = await page.locator("#tabs button").allInnerTexts();
+  const navLabels = await sectionLabels(page);
   flow.step("tenant nav: " + navLabels.join(", "));
   expect(navLabels.join(" ")).not.toMatch(/Camera|P & L|Settings|Tenants|Complaints/i);
   await page.goto(tw.pwaUrl + "/#/rent");

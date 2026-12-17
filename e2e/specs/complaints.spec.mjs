@@ -7,6 +7,7 @@
 
 import { test, expect } from "../harness/measure.mjs";
 import { loginStaff, loginTenant } from "../harness/login.mjs";
+import { goSection, sectionLabels } from "../harness/nav.mjs";
 
 const title = () => "Fan not working in room (" + test.info().project.name + ")";
 
@@ -52,7 +53,7 @@ test("tenant files a complaint from the dashboard", async ({ page, tw, api, flow
 test("manager sees, works, and resolves the complaint", async ({ page, tw, api, flow }) => {
   flow.start("manager resolves complaint");
   await loginStaff(page, tw, "manager");
-  await page.locator('#tabs button[data-tab="complaints"]').click();
+  await goSection(page, "complaints");
   await expect(page.locator("#view")).toContainText(title());
   flow.step("complaint visible in the manager's complaints view");
 
@@ -73,7 +74,7 @@ test("manager sees, works, and resolves the complaint", async ({ page, tw, api, 
   await page.reload();
   await page.locator("#userChip").waitFor();
   await page.locator("#view .card").first().waitFor();
-  await page.locator('#tabs button[data-tab="complaints"]').click();
+  await goSection(page, "complaints");
   await expect(page.locator("#view")).toContainText(title());
   await page.getByRole("button", { name: "Resolve" }).first().click();
   /* the view's static copy says "until resolved." — assert the card's own

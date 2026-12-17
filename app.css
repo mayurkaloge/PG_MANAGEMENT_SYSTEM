@@ -443,3 +443,78 @@ a.xlink { color: var(--brand); font-weight: 600; text-decoration: underline; tex
 .gs-item:hover, .gs-item:focus { background: var(--brand-soft); outline: none; }
 .gs-item .t { font-weight: 600; }
 .gs-item .d { font-size: 13px; color: var(--mute); }
+
+/* =========================================================
+   Calm, phone-first layout (bottom bar, More page, Rent cards, Home)
+   ========================================================= */
+/* bottom bar */
+body.has-bottomnav { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+body.has-bottomnav #tabs {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+  display: flex; justify-content: space-around; gap: 0; margin: 0; padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+  background: var(--card); border-top: 1px solid var(--line); box-shadow: 0 -4px 16px rgba(0,0,0,.06); overflow: visible;
+}
+body.has-bottomnav #tabs button {
+  position: relative; flex: 1 1 0; min-width: 0; min-height: 56px; margin: 0; padding: 4px 2px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  background: none; border: 0; border-radius: 12px; color: var(--mute); font-size: 12px; font-weight: 600; box-shadow: none;
+}
+body.has-bottomnav #tabs button .ni { font-size: 22px; line-height: 1; }
+body.has-bottomnav #tabs button.active { color: var(--brand); background: var(--brand-soft); }
+body.has-bottomnav #tabs button .bubble { position: absolute; top: 2px; right: calc(50% - 26px); }
+.app-header .row1 { align-items: center; }
+#pgTitle { font-size: 20px; }
+.user-chip { font-size: 13px; opacity: .9; margin-left: 4px; }
+
+/* More page */
+.moregrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+.moretile {
+  display: flex; flex-direction: column; gap: 4px; padding: 14px 12px; min-height: 104px; border-radius: 16px;
+  background: var(--card); border: 1px solid var(--line); color: var(--ink); text-decoration: none; box-shadow: 0 1px 2px rgba(0,0,0,.04);
+}
+.moretile:active { background: var(--brand-soft); }
+.moretile .mi { font-size: 26px; }
+.moretile .ml { font-weight: 700; font-size: 16px; }
+.moretile .mh { font-size: 13px; color: var(--mute); line-height: 1.3; }
+
+/* month bar */
+.monthbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
+.monthbar .btn { min-width: 52px; min-height: 48px; font-size: 22px; }
+.monthbar .mname { font-weight: 700; font-size: 18px; }
+
+/* rent cards */
+.rentlist { display: grid; gap: 10px; }
+.rentcard { border-left: 5px solid var(--line); margin: 0; }
+.rentcard.st-bad { border-left-color: var(--bad); }
+.rentcard.st-warn { border-left-color: var(--warn); }
+.rentcard.st-good { border-left-color: var(--good); }
+.rentcard .rtop { display: flex; align-items: center; gap: 10px; }
+.rentcard .rtop .grow { flex: 1; min-width: 0; }
+.rentcard .t { font-weight: 700; font-size: 16px; }
+.rentcard .d { color: var(--mute); font-size: 13px; }
+.rentcard .amt { font-weight: 800; font-size: 18px; white-space: nowrap; }
+.rentcard .rstat { margin: 8px 0 2px; font-weight: 600; font-size: 14px; }
+.rentcard .rnote { font-size: 14px; margin: 4px 0; padding: 8px 10px; border-radius: 10px; background: var(--brand-soft); }
+.rentcard .ractions, .rentcard .rmore { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.rentcard .rmore { padding-top: 10px; border-top: 1px dashed var(--line); }
+.btn.paybtn { background: var(--good); border-color: var(--good); color: #fff; min-height: 48px; font-size: 15px; flex: 1 1 auto; }
+.btn.okbtn { background: rgba(29,122,70,.12); border-color: var(--good); color: var(--good); font-weight: 700; }
+.btn.ghost { background: none; border-color: transparent; color: var(--brand); }
+.warntext { color: var(--warn); }
+
+/* home: jobs list */
+.todolist { display: grid; gap: 8px; }
+.todorow {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; cursor: pointer;
+  min-height: 60px; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit;
+}
+.todorow .tn { min-width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; font-size: 18px; }
+.todorow.sev-bad .tn { background: rgba(179,38,30,.12); color: var(--bad); }
+.todorow.sev-warn .tn { background: rgba(180,83,9,.12); color: var(--warn); }
+.todorow.sev-good .tn { background: rgba(29,122,70,.12); color: var(--good); }
+.todorow .grow { flex: 1; display: flex; flex-direction: column; }
+.todorow .tt { font-weight: 600; font-size: 15px; }
+.todorow .ts { font-size: 13px; color: var(--mute); }
+.todorow .chev { color: var(--mute); font-size: 22px; }
+.rentcard .rmore[hidden] { display: none; }
+.moretile .bubble { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; vertical-align: 2px; }

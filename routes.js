@@ -39,6 +39,7 @@ const ROUTE_ROLES = {
   money: ["owner"],
   history: ["owner", "manager"],
   settings: ["owner"],
+  more: ["owner", "manager"],
 };
 
 /* Nav bar contents per role — dashboards are single screens; everything else
@@ -49,10 +50,29 @@ const ROLE_NAV = {
   tenant: ["dash"],
 };
 
+/* The bottom bar: the four things people do every day. Everything else in
+   ROLE_NAV lives on the "More" page, one tap away, so the phone never shows a
+   wall of tabs. */
+const PRIMARY_NAV = {
+  owner: ["dash", "rent", "tenants", "properties"],
+  manager: ["dash", "rent", "tenants", "properties"],
+  tenant: [],
+};
+const NAV_ICONS = {
+  dash: "🏠", camera: "📷", properties: "🏢", bookings: "📝", tenants: "👥", rent: "₹",
+  electricity: "⚡", meals: "🍽️", complaints: "🔧", staff: "🧑‍🍳", money: "📊", history: "🕘", settings: "⚙️", more: "☰",
+};
+const NAV_HELP = {
+  camera: "Photo of an electricity meter", bookings: "People asking for a bed", electricity: "Meter readings and bills",
+  meals: "Menu and plates for today", complaints: "Repairs and problems", staff: "Attendance and salaries",
+  money: "Income, expenses, profit", history: "Every change, who and when", settings: "PG details, backup",
+};
+
 const NAV_LABELS = {
-  dash: "Dashboard", camera: "Camera", properties: "PGs", bookings: "Bookings", tenants: "Tenants",
-  rent: "Rent", electricity: "Electricity", meals: "Meals", complaints: "Complaints",
-  staff: "Staff", money: "P & L", history: "History", settings: "Settings",
+  more: "More",
+  dash: "Home", camera: "Camera", properties: "PGs", bookings: "Enquiries", tenants: "Tenants",
+  rent: "Rent", electricity: "Electricity", meals: "Food", complaints: "Repairs",
+  staff: "Staff", money: "Money (P & L)", history: "History", settings: "Settings",
 };
 
 function canAccess(role, viewId) {
@@ -62,7 +82,7 @@ function canAccess(role, viewId) {
 
 /* Node test support without a build toolchain. */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { TAB_MAPPING, ROUTE_ROLES, ROLE_NAV, NAV_LABELS, canAccess };
+  module.exports = { TAB_MAPPING, ROUTE_ROLES, ROLE_NAV, PRIMARY_NAV, NAV_ICONS, NAV_HELP, NAV_LABELS, canAccess };
 } else {
-  window.PGM_ROUTES = { TAB_MAPPING, ROUTE_ROLES, ROLE_NAV, NAV_LABELS, canAccess };
+  window.PGM_ROUTES = { TAB_MAPPING, ROUTE_ROLES, ROLE_NAV, PRIMARY_NAV, NAV_ICONS, NAV_HELP, NAV_LABELS, canAccess };
 }
