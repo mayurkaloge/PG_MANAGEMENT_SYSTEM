@@ -55,12 +55,14 @@ function scopedDb(real) {
   });
   return sub;
 }
+let _scopeReal = null; // the unfiltered db while a screen draws inside one PG
 function withScope(fn) {
   if (!scopeValid()) return fn();
   const real = db;
   db = scopedDb(real);
+  _scopeReal = real;
   _occ = null;
-  try { return fn(); } finally { db = real; _occ = null; }
+  try { return fn(); } finally { db = real; _scopeReal = null; _occ = null; }
 }
 function setScope(id) {
   pgScope = id || "";
@@ -73,6 +75,7 @@ function renderScopePicker() {
   if (old) old.remove();
   const prof = currentProfile();
   if (!prof || prof.role === "tenant" || !db || db.properties.length < 2) return;
+  if (document.querySelector("#view .pgpick")) return; // the page has its own, next to its search
   if (pgScope && !scopeValid()) pgScope = "";
   const sel = h('<select id="pgScope" class="scopepick" aria-label="Show which PG"></select>');
   sel.appendChild(h('<option value="">📍 All PGs</option>'));
@@ -235,7 +238,7 @@ function searchBox(opts) {
   function paintDrop() {
     const q = input.value.trim();
     drop.innerHTML = "";
-    if (!q || document.activeElement !== input) { drop.hidden = true; return; }
+    if (!q || !opts.suggest || document.activeElement !== input) { drop.hidden = true; return; }
     const hits = (opts.suggest(q) || []).slice(0, 8);
     if (!hits.length) {
       drop.appendChild(h('<div class="none">No match for “' + esc(q) + '”</div>'));
@@ -270,6 +273,46 @@ function searchBox(opts) {
   // a background refresh re-renders the page: put the cursor back where it was
   if (opts.mem.focus) setTimeout(() => { input.focus(); const n = input.value.length; input.setSelectionRange(n, n); }, 0);
   return box;
+}
+
+/* PG picker for a list page: "All PGs" or one PG, the same choice as the
+   header switcher (it moves here, next to the search, on list pages). */
+function pgPick() {
+  const all = (_scopeReal || db).properties;
+  if (all.length < 2) return null;
+  const sel = h('<select class="pgpick" aria-label="Show which PG"></select>');
+  sel.appendChild(h('<option value="">📍 All PGs</option>'));
+  all.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((p) =>
+    sel.appendChild(h('<option value="' + esc(p.id) + '">📍 ' + esc(p.name) + "</option>")));
+  sel.value = scopeValid() ? pgScope : "";
+  sel.addEventListener("change", () => setScope(sel.value));
+  return sel;
+}
+/* Search box + PG picker on one line (the picker drops under it on a phone). */
+function toolRow(search) {
+  const row = h('<div class="toolrow"></div>');
+  if (search) row.appendChild(search);
+  const pick = pgPick();
+  if (pick) row.appendChild(pick);
+  return row;
+}
+/* Search for a page of cards (repairs, meter readings, staff): hides the
+   cards whose words do not match. Adds the tools line above the first card. */
+function cardSearch(wrap, cards, key, placeholder, noPg) {
+  const mem = pageMem(key);
+  const tools = h('<div class="card tools"></div>');
+  const none = h('<div class="card" hidden><div class="empty"></div></div>');
+  const apply = () => {
+    let shown = 0;
+    cards.forEach((c) => { const ok = matches(mem.q, c.textContent); c.hidden = !ok; if (ok) shown += 1; });
+    none.hidden = !(cards.length && !shown);
+    none.querySelector(".empty").textContent = "No match for “" + mem.q + "”.";
+  };
+  const sb = searchBox({ mem, placeholder, onType: apply });
+  tools.appendChild(noPg ? sb : toolRow(sb));
+  if (cards.length) { wrap.insertBefore(tools, cards[0]); wrap.insertBefore(none, cards[0]); }
+  else wrap.appendChild(tools);
+  apply();
 }
 
 /* ---------- numbers for a PG / room ---------- */
@@ -392,8 +435,9 @@ Views.properties = (root, args) => {
   sel.value = mem.sort;
   sel.addEventListener("change", () => { mem.sort = sel.value; paint(); });
   tools.appendChild(sortSel);
-  // a short list needs no search or sort
-  if (db.properties.length > 5) wrap.appendChild(tools);
+  // sort only matters with a few PGs; search is always there
+  if (db.properties.length < 3) sortSel.hidden = true;
+  wrap.appendChild(tools);
   wrap.appendChild(list);
 
   function paint() { withScope(() => {
@@ -571,7 +615,7 @@ function roomPage(root, prop, roomId) {
 
   const tools = h('<div class="card tools"></div>');
   const list = h('<div class="bedgrid"></div>');
-  if (beds.length > 4) {
+  {
     tools.appendChild(searchBox({
       mem, placeholder: "Search bed or tenant",
       suggest: (q) => beds.filter((b) => { const t = bedTenant(b.id); return matches(q, "bed" + b.label, b.label) || (t && matches(q, t.name, t.phone)); })
@@ -777,12 +821,12 @@ Views.tenants = (root, args) => {
   const leaving = leavingTenants();
   const tools = h('<div class="card tools"></div>');
   const list = h('<div class="card list"></div>');
-  if (db.tenants.length > 5) tools.appendChild(searchBox({
+  tools.appendChild(toolRow(searchBox({
     mem, placeholder: "Search name, phone, PG or room",
     suggest: (q) => db.tenants.filter((t) => { const pl = tenantPlace(t); return matches(q, t.name, t.phone, pl.prop && pl.prop.name, pl.room && pl.room.name); })
       .map((t) => ({ label: t.name, sub: (t.status === "active" ? "" : "Moved out · ") + (tenantPlace(t).bed ? bedName(tenantPlace(t).bed) : t.phone), href: "#/tenants/" + t.id })),
     onType: () => paint(),
-  }));
+  })));
   const chipsHolder = h("<div></div>");
   tools.appendChild(chipsHolder);
   wrap.appendChild(tools);

@@ -60,6 +60,13 @@ const PRIMARY_NAV = {
   manager: ["dash", "rent", "tenants", "properties"],
   tenant: [],
 };
+/* The top menu on a laptop: the everyday sections; the rest sit on "More"
+   so the menu stays short. */
+const DESK_NAV = {
+  owner: ["dash", "rent", "tenants", "properties", "bookings", "electricity", "complaints"],
+  manager: ["dash", "rent", "tenants", "properties", "bookings", "electricity", "complaints"],
+  tenant: [],
+};
 const NAV_ICONS = {
   dash: "🏠", report: "📊", camera: "📷", properties: "🏢", bookings: "📝", tenants: "👥", rent: "₹",
   electricity: "⚡", meals: "🍽️", complaints: "🔧", staff: "🧑‍🍳", money: "💰", history: "🕘", settings: "⚙️", managers: "🧑‍💼", more: "☰",
@@ -85,7 +92,7 @@ function canAccess(role, viewId) {
 
 /* Node test support without a build toolchain. */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { TAB_MAPPING, ROUTE_ROLES, ROLE_NAV, PRIMARY_NAV, NAV_ICONS, NAV_HELP, NAV_LABELS, canAccess };
+  module.exports = { TAB_MAPPING, ROUTE_ROLES, ROLE_NAV, PRIMARY_NAV, DESK_NAV, NAV_ICONS, NAV_HELP, NAV_LABELS, canAccess };
 } else {
-  window.PGM_ROUTES = { TAB_MAPPING, ROUTE_ROLES, ROLE_NAV, PRIMARY_NAV, NAV_ICONS, NAV_HELP, NAV_LABELS, canAccess };
+  window.PGM_ROUTES = { TAB_MAPPING, ROUTE_ROLES, ROLE_NAV, PRIMARY_NAV, DESK_NAV, NAV_ICONS, NAV_HELP, NAV_LABELS, canAccess };
 }

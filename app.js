@@ -199,10 +199,9 @@ let signedIn = false;
 /* auth.js flips this once the profile is confirmed; render() gates on it. */
 function setSignedIn(v) { signedIn = !!v; }
 
-/* Menus. Laptop (wide screen): every section as a tab across the top, so a
-   presentation shows the whole app at a glance. Phone: the same nav becomes
-   a bottom bar of the four daily things + "More". One list of buttons; CSS
-   picks which ones show (.desk-only / .mob-only). */
+/* Menus. Laptop: the everyday sections as tabs across the top (DESK_NAV);
+   phone: a bottom bar of the four daily things (PRIMARY_NAV). Everything
+   else is one tap away on "More". */
 function moreCounts() {
   const c = {};
   c.complaints = db.complaints.filter((x) => x.status !== "resolved").length;
@@ -210,41 +209,74 @@ function moreCounts() {
   c.electricity = db.readings.filter((x) => x.status === "flagged").length;
   return c;
 }
-const DESK_LABELS = { report: "Report", money: "Money" };
+const WIDE = window.matchMedia ? window.matchMedia("(min-width: 860px)") : { matches: false };
+function navShown(role) {
+  const all = ROUTES.ROLE_NAV[role] || [];
+  const list = (WIDE.matches ? ROUTES.DESK_NAV : ROUTES.PRIMARY_NAV)[role] || [];
+  return list.filter((id) => all.indexOf(id) >= 0);
+}
+function navRest(role) {
+  const shown = navShown(role);
+  return (ROUTES.ROLE_NAV[role] || []).filter((id) => shown.indexOf(id) < 0);
+}
 function renderNav() {
   const nav = document.getElementById("tabs");
   nav.innerHTML = "";
   const profile = api.cachedProfile();
   if (!profile) return;
-  const primary = ROUTES.PRIMARY_NAV[profile.role] || [];
-  const all = ROUTES.ROLE_NAV[profile.role] || [];
-  const extra = all.filter((id) => primary.indexOf(id) < 0);
-  document.body.classList.toggle("has-bottomnav", primary.length > 0);
-  if (!primary.length) return;
-  const items = all.concat(extra.length ? ["more"] : []);
+  const shown = navShown(profile.role);
+  const rest = navRest(profile.role);
+  document.body.classList.toggle("has-bottomnav", shown.length > 0);
+  if (!shown.length) return;
   const counts = moreCounts();
-  items.forEach((id) => {
-    const on = id === currentTab || (id === "more" && extra.indexOf(currentTab) >= 0);
-    const label = ROUTES.NAV_LABELS[id] || id;
+  shown.concat(rest.length ? ["more"] : []).forEach((id) => {
+    const on = id === currentTab || (id === "more" && rest.indexOf(currentTab) >= 0);
     const b = h('<button data-tab="' + id + '"><span class="ni" aria-hidden="true">' + esc(ROUTES.NAV_ICONS[id] || "") + "</span>" +
-      '<span class="nl">' + esc(label) + "</span>" +
-      (DESK_LABELS[id] ? '<span class="nl-desk">' + esc(DESK_LABELS[id]) + "</span>" : "") + "</button>");
-    if (DESK_LABELS[id]) b.classList.add("has-desk-label");
-    if (id === "more") b.classList.add("mob-only");
-    else if (extra.indexOf(id) >= 0) b.classList.add("desk-only");
+      '<span class="nl">' + esc(ROUTES.NAV_LABELS[id] || id) + "</span></button>");
     if (on) { b.classList.add("active"); b.setAttribute("aria-current", "page"); }
-    const n = id === "more" ? extra.reduce((s, x) => s + (counts[x] || 0), 0) : (counts[id] || 0);
+    const n = id === "more" ? rest.reduce((s, x) => s + (counts[x] || 0), 0) : (counts[id] || 0);
     if (n) b.appendChild(h('<span class="bubble">' + n + "</span>"));
     b.addEventListener("click", () => { location.hash = "#/" + id; });
     nav.appendChild(b);
   });
 }
+// turning a tablet or resizing the window swaps the menu
+if (WIDE.addEventListener) WIDE.addEventListener("change", () => { if (signedIn) render(); });
+
+/* Back: to the page you came from inside the app; opened from a link with
+   nothing before it, one level up (tenant → Tenants, a section → Home). */
+const navTrail = [];
+function noteVisit(hash) {
+  if (navTrail[navTrail.length - 1] === hash) return;
+  if (navTrail[navTrail.length - 2] === hash) navTrail.pop(); // came back
+  else navTrail.push(hash);
+}
+function parentOf(tab, args) {
+  if (tab === "properties" && args.length > 1) return "#/properties/" + args[0];
+  if (args.length) return "#/" + tab;
+  const prof = api.cachedProfile();
+  if (prof && navRest(prof.role).indexOf(tab) >= 0) return "#/more";
+  return "#/dash";
+}
+function renderBackButton(tab, args) {
+  let b = document.getElementById("backBtn");
+  if (!b) {
+    b = h('<button class="iconbtn backbtn" id="backBtn" title="Back" aria-label="Back"><span aria-hidden="true">‹</span><span class="bl">Back</span></button>');
+    b.addEventListener("click", () => {
+      if (navTrail.length > 1) history.back();
+      else location.hash = b.dataset.up || "#/dash";
+    });
+    const row = document.querySelector(".app-header .row1");
+    row.insertBefore(b, row.firstChild);
+  }
+  b.dataset.up = parentOf(tab, args);
+  b.hidden = tab === "dash";
+}
 
 /* "More": everything used less often, as big labelled tiles, plus the account. */
 Views.more = (root) => {
   const profile = currentProfile();
-  const primary = ROUTES.PRIMARY_NAV[profile.role] || [];
-  const extra = (ROUTES.ROLE_NAV[profile.role] || []).filter((id) => primary.indexOf(id) < 0);
+  const extra = navRest(profile.role);
   const counts = moreCounts();
   const wrap = h('<div></div>');
   const grid = h('<div class="moregrid"></div>');
@@ -313,6 +345,8 @@ function render() {
   document.body.classList.toggle("role-tenant", !!(signedIn && profile && profile.role === "tenant"));
   if (!signedIn || !profile) {
     document.body.classList.remove("has-bottomnav");
+    const bb = document.getElementById("backBtn");
+    if (bb) bb.hidden = true;
     document.getElementById("tabs").innerHTML = "";
     const chip = document.getElementById("userChip");
     if (chip) chip.remove();
@@ -323,9 +357,11 @@ function render() {
   const parts = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   currentTab = parts[0] || "dash";
   const routeArgs = parts.slice(1);
+  noteVisit(location.hash || "#/dash");
   renderNav();
   renderUserChip();
-  renderScopePicker(); renderSearchBar();
+  renderSearchBar();
+  renderBackButton(currentTab, routeArgs);
   if (currentTab === "join") { // an invite link opened while already signed in
     const c = h('<div class="card"><h2>You are already signed in</h2><p class="sub">This link is for a new manager. Sign out first if you want to use it on this phone.</p>' +
       '<div class="actions"><button class="btn primary">Sign out</button><a class="btn" href="#/dash">Go to Home</a></div></div>');
@@ -340,6 +376,7 @@ function render() {
     withScope(() => fn(view, routeArgs));
     wireHistory(view);
   }
+  renderScopePicker(); // after the page: list pages carry their own PG picker
   document.title = db.settings.pgName + " · PG Manager";
   document.querySelector("#pgTitle").innerHTML = esc(headerTitle(profile));
 }
@@ -415,11 +452,11 @@ Views.bookings = (root, args) => {
     return;
   }
   const tools = h('<div class="card tools"></div>');
-  if (all.length > 5) tools.appendChild(searchBox({
+  tools.appendChild(toolRow(searchBox({
     mem, placeholder: "Search name or phone",
     suggest: (q) => all.filter((b) => matches(q, b.name, b.phone)).map((b) => ({ label: b.name, sub: (BOOKING_WORDS[b.status] || "") + " · " + (b.phone || ""), href: "#/bookings/" + b.id })),
     onType: () => paint(),
-  }));
+  })));
   tools.appendChild(chipRow([
     { id: "open", label: "To follow up", count: groups.open.length },
     { id: "done", label: "Moved in", count: groups.done.length },
@@ -645,12 +682,12 @@ Views.rent = (root) => {
   wrap.appendChild(stripHolder);
   const tools = h('<div class="card tools"></div>');
   const chipsHolder = h("<div></div>");
-  tools.appendChild(searchBox({
-    mem, placeholder: "Search name, room or PG",
+  tools.appendChild(toolRow(searchBox({
+    mem, placeholder: "Search name, phone, room or PG",
     suggest: (q) => db.rent.filter((r) => r.month === mem.month).map((r) => byId("tenants", r.tenantId)).filter((t) => t && matches(q, t.name, t.phone, placeLine(t)))
       .map((t) => ({ label: t.name, sub: placeLine(t), href: "#/tenants/" + t.id })),
     onType: () => paint(),
-  }));
+  })));
   tools.appendChild(chipsHolder);
   wrap.appendChild(tools);
   const list = h('<div class="rentlist"></div>');
@@ -662,8 +699,6 @@ Views.rent = (root) => {
     if (mem.month === thisMonth()) ensureMonthRecords(thisMonth());
     mbar.querySelector(".mname").textContent = fmtMonth(mem.month);
     const rows = db.rent.filter((r) => r.month === mem.month);
-    const sb = tools.querySelector(".searchbox");
-    if (sb) sb.hidden = rows.length <= 5 && !mem.q;
     const unpaid = rows.filter((r) => rentBalance(r) > 0);
     const paid = rows.filter((r) => rentBalance(r) <= 0);
     const asks = rows.filter((r) => r.waiverStatus === "pending");
@@ -832,6 +867,7 @@ Views.electricity = (root) => {
   const list = db.readings.slice().sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : (a.status === "flagged" ? -1 : 1)));
   if (!list.length) wrap.appendChild(h('<div class="card"><div class="empty">No readings yet. Tap “📷 Add meter photo” and pick a room.</div></div>'));
 
+  const _from = wrap.children.length;
   list.forEach((rd) => {
     const room = byId("rooms", rd.roomId);
     const bill = electricityBill(rd);
@@ -908,6 +944,7 @@ Views.electricity = (root) => {
     });
     wrap.appendChild(card);
   });
+  cardSearch(wrap, [...wrap.children].slice(_from), "electricity", "Search room or PG");
   if (owner) wrap.querySelector("#addR").addEventListener("click", () => {
     openForm("Meter reading", [
       { key: "roomId", label: "Room", type: "select", required: true, options: db.rooms.map((r) => ({ value: r.id, label: r.name })) },
@@ -1040,6 +1077,7 @@ Views.complaints = (root) => {
       '<button class="btn primary" id="emptyAddC" style="margin-top:8px">+ Log complaint</button></div></div>'));
     wrap.querySelector("#emptyAddC").addEventListener("click", () => wrap.querySelector("#addC").click());
   }
+  const _from = wrap.children.length;
   list.forEach((c) => {
     const card = h('<div class="card"><div class="item"><div class="grow">' +
       '<div class="t">' + esc(c.title) + " " + pill(c.status === "in_progress" ? "in progress" : c.status, c.status === "resolved" ? "good" : c.status === "open" ? "bad" : "warn") + " " + pill(c.priority + " priority", c.priority === "high" ? "bad" : "mute") + "</div>" +
@@ -1066,6 +1104,7 @@ Views.complaints = (root) => {
     mk("History", () => showHistory("complaints", c.id));
     wrap.appendChild(card);
   });
+  cardSearch(wrap, [...wrap.children].slice(_from), "complaints", "Search repairs, tenant or PG");
 
   wrap.querySelector("#addC").addEventListener("click", () => {
     openForm("Log complaint", [
@@ -1096,6 +1135,7 @@ Views.staff = (root) => {
       '<button class="btn primary" id="emptyAddS" style="margin-top:8px">+ Add staff</button></div></div>'));
     wrap.querySelector("#emptyAddS").addEventListener("click", () => wrap.querySelector("#addS").click());
   }
+  const _from = wrap.children.length;
   db.staff.filter((s) => s.active).forEach((s) => {
     const todayAtt = db.attendance.find((a) => a.staffId === s.id && a.date === todayISO());
     const paidThis = db.payrolls.find((p) => p.staffId === s.id && p.month === thisMonth());
@@ -1109,6 +1149,7 @@ Views.staff = (root) => {
       '</div><div class="actions">' + historyBtn("staff", s.id) + "</div></div></div>");
     wrap.appendChild(card);
   });
+  cardSearch(wrap, [...wrap.children].slice(_from), "staff", "Search staff name or job", true); // staff are not tied to one PG
 
   wrap.querySelector("#addS").addEventListener("click", () => {
     openForm("Add staff", [

@@ -221,6 +221,12 @@ function renderSearchBar() {
     else if (e.key === "Escape") { inp.value = ""; close(); inp.blur(); }
   });
 
+  // the long hint fits a laptop; a phone gets the short one
+  const mq = window.matchMedia ? window.matchMedia("(min-width: 860px)") : null;
+  const hint = () => { inp.placeholder = mq && mq.matches ? "Search tenant, room, PG, or what to do (e.g. add tenant)" : "Search anything: name, room, PG…"; };
+  hint();
+  if (mq && mq.addEventListener) mq.addEventListener("change", hint);
+
   const row = document.querySelector(".app-header .row1");
   row.insertBefore(wrap, document.getElementById("pgTitle").nextSibling);
 }
