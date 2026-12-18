@@ -818,3 +818,48 @@ label small, .field small { font-size: var(--fs-xs); font-weight: 400; color: va
   body.has-bottomnav #tabs button:hover,
   body.has-bottomnav #tabs button.active { padding: 0 8px; font-size: var(--fs-sm); }
 }
+
+/* Home: jobs + quick actions + PGs at a glance */
+.homegrid { display: grid; gap: 14px; align-items: start; }
+.homegrid > .card, .homeside > .card { margin: 0; }
+.homeside { display: grid; gap: 14px; }
+@media (min-width: 1000px) { .homegrid { grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr); } }
+.quickgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.quickbtn { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 10px 12px; text-align: left;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); color: var(--ink);
+  font: 600 var(--fs-sm) "Inter", sans-serif; cursor: pointer; }
+.quickbtn:hover { background: var(--brand-soft); border-color: var(--brand); }
+.quickbtn .qi { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--card); font-size: 16px; flex: none; }
+.pglist { display: grid; gap: 8px; }
+.pgrow { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); text-decoration: none; color: var(--ink); }
+.pgrow:hover { background: var(--brand-soft); border-color: var(--brand); }
+.pgrow .top { display: flex; justify-content: space-between; gap: 8px; }
+.pgrow .t { font-weight: 700; }
+.pgrow .n, .pgrow .d { font-size: var(--fs-sm); color: var(--mute); }
+.pgrow .due { color: var(--bad); }
+.pgrow .bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.pgrow .bar i { display: block; height: 100%; background: var(--brand); border-radius: 99px; }
+
+/* Laptop: the page reaches the bottom of the window (footer at the foot) */
+@media (min-width: 860px) {
+  body { display: flex; flex-direction: column; min-height: 100vh; }
+  main { flex: 1 0 auto; width: 100%; }
+  footer.credits { padding: 14px; border-top: 1px solid var(--line); width: 100%; }
+}
+
+/* Laptop menu: a darker green band joined to the header; the page you are
+   on is a light tab that runs into the page below it */
+@media (min-width: 860px) {
+  body.has-bottomnav #tabs { background: var(--brand-strong); border-bottom: 0; padding-top: 6px; }
+  body.has-bottomnav #tabs button,
+  body.has-bottomnav #tabs button:hover,
+  body.has-bottomnav #tabs button.active {
+    min-height: 46px; border: 0; border-radius: 10px 10px 0 0; color: rgba(255,255,255,.88);
+  }
+  body.has-bottomnav #tabs button:hover { background: rgba(255,255,255,.1); color: #fff; }
+  body.has-bottomnav #tabs button.active { background: var(--bg); color: var(--brand-strong); }
+  body.has-bottomnav #tabs .bubble { background: var(--accent); }
+  .subhead:not([hidden]) { border-bottom: 0; padding-top: 16px; }
+  .app-header { box-shadow: none; }
+}
+@media (min-width: 860px) { [data-theme="dark"] body.has-bottomnav #tabs { background: #12352e; } [data-theme="dark"] body.has-bottomnav #tabs button.active { color: var(--brand-strong); } }
