@@ -229,7 +229,15 @@ function renderNav() {
   document.body.classList.toggle("has-bottomnav", shown.length > 0);
   if (!shown.length) return;
   const counts = moreCounts();
-  shown.concat(rest.length ? ["more"] : []).forEach((id) => {
+  // laptop: ☰ at the start opens every section; it stands in for "More"
+  if (WIDE.matches) {
+    const hb = h('<button type="button" class="navburger" data-tab="menu" aria-label="All sections" title="All sections"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></button>');
+    const n = rest.reduce((s, x) => s + (counts[x] || 0), 0);
+    if (n) hb.appendChild(h('<span class="bubble">' + n + "</span>"));
+    hb.addEventListener("click", openNavDrawer);
+    nav.appendChild(hb);
+  }
+  shown.concat(rest.length && !WIDE.matches ? ["more"] : []).forEach((id) => {
     const on = id === currentTab || (id === "more" && rest.indexOf(currentTab) >= 0);
     const b = h('<button data-tab="' + id + '"><span class="ni" aria-hidden="true">' + esc(ROUTES.NAV_ICONS[id] || "") + "</span>" +
       '<span class="nl">' + esc(id === "money" ? "Money" : (ROUTES.NAV_LABELS[id] || id)) + "</span></button>");
@@ -240,6 +248,41 @@ function renderNav() {
     nav.appendChild(b);
   });
 }
+/* The ☰ panel: every section the role can open, with what it is for,
+   plus dark screen and sign out. Slides in from the left. */
+function openNavDrawer() {
+  const profile = api.cachedProfile();
+  if (!profile) return;
+  const counts = moreCounts();
+  const ov = h('<div class="navdrawer-ov" role="dialog" aria-label="All sections"><aside class="navdrawer">' +
+    '<div class="nd-head"><img src="logo.svg" width="32" height="32" alt=""><b>PG Manager</b><button type="button" class="nd-x" aria-label="Close">✕</button></div>' +
+    '<nav class="nd-list"></nav><div class="nd-foot"></div></aside></div>');
+  const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
+  ov.querySelector(".nd-x").addEventListener("click", close);
+  const list = ov.querySelector(".nd-list");
+  (ROUTES.ROLE_NAV[profile.role] || []).forEach((id) => {
+    const n = counts[id] || 0;
+    const a = h('<a class="nd-item' + (id === currentTab ? " on" : "") + '" href="#/' + id + '"><span class="ni" aria-hidden="true">' + esc(ROUTES.NAV_ICONS[id] || "") + "</span>" +
+      '<span class="nt"><span class="l">' + esc(ROUTES.NAV_LABELS[id] || id) + "</span>" + (ROUTES.NAV_HELP[id] ? '<span class="h">' + esc(ROUTES.NAV_HELP[id]) + "</span>" : "") + "</span>" +
+      (n ? '<span class="bubble">' + n + "</span>" : "") + "</a>");
+    a.addEventListener("click", close);
+    list.appendChild(a);
+  });
+  const foot = ov.querySelector(".nd-foot");
+  const dark = h('<button type="button" class="btn">◐ Dark screen</button>');
+  dark.addEventListener("click", () => { const t = document.getElementById("themeBtn"); if (t) t.click(); });
+  const out = h('<button type="button" class="btn danger">Sign out</button>');
+  out.addEventListener("click", signOutAndReload);
+  foot.appendChild(dark); foot.appendChild(out);
+  document.body.appendChild(ov);
+  setTimeout(() => ov.classList.add("in"), 10);
+  const first = ov.querySelector(".nd-item.on") || ov.querySelector(".nd-item");
+  if (first) first.focus();
+}
+
 // turning a tablet or resizing the window swaps the menu
 if (WIDE.addEventListener) WIDE.addEventListener("change", () => { if (signedIn) render(); });
 

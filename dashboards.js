@@ -149,15 +149,15 @@ Views.managerDash = (root) => {
   root.appendChild(wrap);
 };
 
-/* Home on a wide screen: the jobs on the left; on the right, the things
-   people do most (one tap each) and every PG at a glance. On a phone the
-   same cards simply stack under the jobs. */
+/* Home: totals, then Quick actions (a section that opens and closes and
+   remembers it), then the jobs, all one column on the same edges. */
 function homeGrid(jobsCard, role) {
-  const grid = h('<div class="homegrid"></div>');
-  grid.appendChild(jobsCard);
-  const side = h('<div class="homeside"></div>');
-
-  const qa = h('<div class="card"><h2>Quick actions</h2><div class="quickgrid"></div></div>');
+  const wrap = h('<div class="homecol"></div>');
+  let open = true;
+  try { open = localStorage.getItem("pgm-quick") !== "closed"; } catch (_) { /* ignore */ }
+  const qa = h('<details class="card quickcard"><summary><h2>Quick actions</h2><span class="qchev" aria-hidden="true">▾</span></summary><div class="quickgrid"></div></details>');
+  qa.open = open;
+  qa.addEventListener("toggle", () => { try { localStorage.setItem("pgm-quick", qa.open ? "open" : "closed"); } catch (_) { /* ignore */ } });
   const acts = [
     ["➕", "Add tenant", () => addTenantForm()],
     ["₹", "Record payment", () => goFiltered("rent", "unpaid")],
@@ -171,23 +171,9 @@ function homeGrid(jobsCard, role) {
     b.addEventListener("click", fn);
     qa.querySelector(".quickgrid").appendChild(b);
   });
-  side.appendChild(qa);
-
-  const props = db.properties.slice().sort((a, b) => a.name.localeCompare(b.name));
-  if (props.length) {
-    const pc = h('<div class="card"><h2>' + (props.length > 1 ? "Your PGs" : "Your PG") + '</h2><div class="pglist"></div></div>');
-    props.forEach((p) => {
-      const st = placeStats(bedsOfProp(p.id));
-      const pct = st.beds ? Math.round((st.occupied / st.beds) * 100) : 0;
-      pc.querySelector(".pglist").appendChild(h('<a class="pgrow" href="#/properties/' + esc(p.id) + '">' +
-        '<span class="top"><span class="t">' + esc(p.name) + '</span><span class="n">' + st.occupied + "/" + st.beds + " beds</span></span>" +
-        '<span class="bar" aria-hidden="true"><i style="width:' + pct + '%"></i></span>' +
-        '<span class="d">' + (!st.beds ? "No beds added yet" : (st.empty ? st.empty + " empty" : "Full") + (st.unpaid ? ' · <b class="due">' + fmtINR(st.unpaid) + " not paid</b>" : st.occupied ? " · rent all paid" : "")) + "</span></a>"));
-    });
-    side.appendChild(pc);
-  }
-  grid.appendChild(side);
-  return grid;
+  wrap.appendChild(qa);
+  wrap.appendChild(jobsCard);
+  return wrap;
 }
 
 /* "Dec" — which month the rent figures are for */

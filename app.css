@@ -819,27 +819,6 @@ label small, .field small { font-size: var(--fs-xs); font-weight: 400; color: va
   body.has-bottomnav #tabs button.active { padding: 0 8px; font-size: var(--fs-sm); }
 }
 
-/* Home: jobs + quick actions + PGs at a glance */
-.homegrid { display: grid; gap: 14px; align-items: start; }
-.homegrid > .card, .homeside > .card { margin: 0; }
-.homeside { display: grid; gap: 14px; }
-@media (min-width: 1000px) { .homegrid { grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr); } }
-.quickgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.quickbtn { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 10px 12px; text-align: left;
-  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); color: var(--ink);
-  font: 600 var(--fs-sm) "Inter", sans-serif; cursor: pointer; }
-.quickbtn:hover { background: var(--brand-soft); border-color: var(--brand); }
-.quickbtn .qi { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--card); font-size: 16px; flex: none; }
-.pglist { display: grid; gap: 8px; }
-.pgrow { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); text-decoration: none; color: var(--ink); }
-.pgrow:hover { background: var(--brand-soft); border-color: var(--brand); }
-.pgrow .top { display: flex; justify-content: space-between; gap: 8px; }
-.pgrow .t { font-weight: 700; }
-.pgrow .n, .pgrow .d { font-size: var(--fs-sm); color: var(--mute); }
-.pgrow .due { color: var(--bad); }
-.pgrow .bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
-.pgrow .bar i { display: block; height: 100%; background: var(--brand); border-radius: 99px; }
-
 /* Laptop: the page reaches the bottom of the window (footer at the foot) */
 @media (min-width: 860px) {
   body { display: flex; flex-direction: column; min-height: 100vh; }
@@ -863,3 +842,53 @@ label small, .field small { font-size: var(--fs-xs); font-weight: 400; color: va
   .app-header { box-shadow: none; }
 }
 @media (min-width: 860px) { [data-theme="dark"] body.has-bottomnav #tabs { background: #12352e; } [data-theme="dark"] body.has-bottomnav #tabs button.active { color: var(--brand-strong); } }
+
+/* Home: one column, one gap, same edges */
+.homecol { display: grid; gap: 14px; }
+.homecol > .card { margin: 0; }
+.statstrip { gap: 14px; margin-bottom: 14px; }
+.quickcard summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; min-height: 32px; }
+.quickcard summary::-webkit-details-marker { display: none; }
+.quickcard summary h2 { margin: 0; }
+.quickcard .qchev { font-size: 18px; color: var(--mute); transition: transform .15s; }
+.quickcard:not([open]) .qchev { transform: rotate(-90deg); }
+.quickcard[open] .quickgrid { margin-top: 12px; }
+.quickgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 700px) { .quickgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .quickgrid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.quickbtn { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 12px; text-align: left;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); color: var(--ink);
+  font: 600 var(--fs-sm) "Inter", sans-serif; cursor: pointer; }
+.quickbtn:hover { background: var(--brand-soft); border-color: var(--brand); }
+.quickbtn .qi { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: var(--card); font-size: 16px; flex: none; }
+
+/* ☰ in the menu band + the side panel */
+.navburger { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 52px; min-height: 46px;
+  margin: 0 4px 0 -16px; border: 0; border-radius: 10px 10px 0 0; background: none; color: #fff; cursor: pointer; }
+.navburger:hover { background: rgba(255,255,255,.1); }
+.navburger .bars { display: grid; gap: 4px; }
+.navburger .bars i { display: block; width: 20px; height: 2px; border-radius: 2px; background: currentColor; }
+.navburger .bubble { position: absolute; top: 4px; right: 4px; min-width: 18px; height: 18px; font-size: 11px; padding: 0 5px; }
+.navdrawer-ov { position: fixed; inset: 0; z-index: 90; background: rgba(10, 25, 22, 0); transition: background .2s; }
+.navdrawer-ov.in { background: rgba(10, 25, 22, .4); }
+.navdrawer { position: absolute; top: 0; bottom: 0; left: 0; width: 320px; max-width: 86vw; display: flex; flex-direction: column;
+  background: var(--card); color: var(--ink); box-shadow: 8px 0 30px rgba(0,0,0,.2); transform: translateX(-100%); transition: transform .2s; }
+.navdrawer-ov.in .navdrawer { transform: none; }
+.nd-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px; border-bottom: 1px solid var(--line); font: 700 18px "Outfit", "Inter", sans-serif; }
+.nd-head img { border-radius: 8px; }
+.nd-head .nd-x { margin-left: auto; width: 40px; height: 40px; border: 0; border-radius: var(--r-md); background: var(--bg); color: var(--ink); cursor: pointer; font-size: 16px; }
+.nd-list { flex: 1; overflow: auto; padding: 8px; display: grid; align-content: start; gap: 2px; }
+.nd-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-height: 52px; border-radius: var(--r-md); color: var(--ink); text-decoration: none; }
+.nd-item:hover, .nd-item:focus { background: var(--brand-soft); outline: none; }
+.nd-item.on { background: var(--brand-soft); box-shadow: inset 3px 0 0 var(--brand); }
+.nd-item .ni { width: 28px; text-align: center; font-size: 18px; flex: none; }
+.nd-item .nt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.nd-item .l { font-weight: 600; }
+.nd-item .h { font-size: var(--fs-xs); color: var(--mute); }
+.nd-item .bubble { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 99px; background: var(--accent-strong); color: #fff; font-size: 12px; font-weight: 700; }
+.nd-foot { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
+.nd-foot .btn { flex: 1; }
+@media (min-width: 860px) {
+  body.has-bottomnav #tabs .navburger,
+  body.has-bottomnav #tabs .navburger:hover { width: 52px; min-width: 52px; padding: 0; margin: 0 4px 0 -16px; color: #fff; }
+}
