@@ -787,3 +787,34 @@ label small, .field small { font-size: var(--fs-xs); font-weight: 400; color: va
   #pgScope { display: none !important; }
   #view .toolrow .pgpick { display: none; }
 }
+
+/* Laptop menu: one calm style — words only, same colour, evenly spaced;
+   the page you are on is green with a green line under it. */
+@media (min-width: 860px) {
+  body.has-bottomnav #tabs { gap: 0; padding-top: 0; padding-bottom: 0; align-items: stretch; }
+  body.has-bottomnav #tabs button,
+  body.has-bottomnav #tabs button:hover,
+  body.has-bottomnav #tabs button.active {
+    min-height: 52px; padding: 0 18px; border-radius: 0; background: none;
+    border-bottom: 3px solid transparent; border-top: 3px solid transparent;
+    color: var(--ink); font: 600 var(--fs-md) "Inter", sans-serif; letter-spacing: .1px;
+  }
+  body.has-bottomnav #tabs button .ni { display: none; }
+  body.has-bottomnav #tabs button:hover { color: var(--brand-strong); background: var(--brand-soft); }
+  body.has-bottomnav #tabs button.active { color: var(--brand-strong); border-bottom-color: var(--brand); }
+  body.has-bottomnav #tabs .bubble {
+    min-width: 20px; height: 20px; padding: 0 6px; font-size: 12px; font-weight: 700;
+    background: var(--accent-strong); color: #fff;
+  }
+  .stripscope span { white-space: nowrap; flex: none; }
+}
+@media (min-width: 860px) and (max-width: 1439px) {
+  body.has-bottomnav #tabs button,
+  body.has-bottomnav #tabs button:hover,
+  body.has-bottomnav #tabs button.active { padding: 0 12px; }
+}
+@media (min-width: 860px) and (max-width: 1099px) {
+  body.has-bottomnav #tabs button,
+  body.has-bottomnav #tabs button:hover,
+  body.has-bottomnav #tabs button.active { padding: 0 8px; font-size: var(--fs-sm); }
+}
