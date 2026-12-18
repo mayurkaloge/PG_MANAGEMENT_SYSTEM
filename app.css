@@ -892,3 +892,20 @@ label small, .field small { font-size: var(--fs-xs); font-weight: 400; color: va
   body.has-bottomnav #tabs .navburger,
   body.has-bottomnav #tabs .navburger:hover { width: 52px; min-width: 52px; padding: 0; margin: 0 4px 0 -16px; color: #fff; }
 }
+
+/* tenant profile: details and stay side by side, then rent */
+.pairgrid { display: grid; gap: 12px; margin-bottom: 12px; }
+.pairgrid > .card { margin: 0; }
+@media (min-width: 900px) { .pairgrid { grid-template-columns: 1fr 1fr; } }
+.card .titlerow h3 { margin: 0; }
+.card .titlerow { margin-bottom: 10px; }
+.rentsum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.rentsum .rs { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); }
+.rentsum .rs span { font-size: var(--fs-xs); color: var(--mute); }
+.rentsum .rs b { font-size: var(--fs-md); }
+.rentsum .rs small { font-size: var(--fs-xs); color: var(--mute); }
+@media (max-width: 560px) { .rentsum { grid-template-columns: 1fr; } }
+.renthist { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: var(--fs-sm); }
+.renthist th { text-align: left; font-size: var(--fs-xs); color: var(--mute); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.renthist td { padding: 8px; border-bottom: 1px solid var(--line); }
+.renthist tr:last-child td { border-bottom: 0; }

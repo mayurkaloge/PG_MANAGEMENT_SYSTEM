@@ -910,6 +910,63 @@ function tenantProfile(root, id) {
     wrap.appendChild(nc);
   }
 
+  /* --- personal details --- */
+  const g = { m: "Male", f: "Female", o: "Other" }[t.gender] || "";
+  const det = h('<div class="card"><h3>Personal details</h3><div class="kv">' +
+    "<div><span>Mobile</span><b>" + (t.phone ? '<a href="tel:' + esc(t.phone) + '">' + esc(t.phone) + "</a>" : "—") + "</b></div>" +
+    "<div><span>Date of birth</span><b>" + (t.dob ? fmtDate(t.dob) : "—") + (g ? " · " + g : "") + "</b></div>" +
+    "<div><span>Email</span><b>" + (t.email ? '<a href="mailto:' + esc(t.email) + '">' + esc(t.email) + "</a>" : "—") + "</b></div>" +
+    "<div><span>Work / college</span><b>" + esc(t.workOrCollege || "—") + "</b></div>" +
+    "<div><span>Home address</span><b>" + esc(t.homeAddress || "—") + "</b></div>" +
+    "<div><span>Emergency contact</span><b>" + (t.emergencyName || t.emergencyPhone ? esc(t.emergencyName || "") + (t.emergencyPhone ? ' · <a href="tel:' + esc(t.emergencyPhone) + '">' + esc(t.emergencyPhone) + "</a>" : "") : "—") + "</b></div>" +
+    (t.notes ? "<div><span>Notes</span><b>" + esc(t.notes) + "</b></div>" : "") +
+    '</div><div class="actions"></div></div>');
+  det.querySelector(".actions").appendChild(btn("Edit details", () => tenantForm(t, () => render())));
+
+
+  /* --- where they stay: PG, room, bed, rent, dates --- */
+  const st = h('<div class="card"><h3>Room and stay</h3><div class="kv">' +
+    "<div><span>PG</span><b>" + (pl.prop ? propLink(pl.prop.id) : "—") + "</b></div>" +
+    "<div><span>Room · Bed</span><b>" + (pl.room ? roomLink(pl.room.id, "Room " + pl.room.name.replace(/^room\s*/i, "")) + " · Bed " + esc(pl.bed.label) : (t.status === "active" ? "No bed" : "Moved out")) + "</b></div>" +
+    "<div><span>Monthly rent</span><b>" + (pl.bed ? fmtINR(bedRent(pl.bed)) : "—") + "</b></div>" +
+    (ag && ag.deposit ? "<div><span>Security deposit</span><b>" + fmtINR(ag.deposit) + "</b></div>" : "") +
+    "<div><span>Staying since</span><b>" + fmtDate(t.joinedOn) + "</b></div>" +
+    "<div><span>" + (t.status === "active" ? "Leaving on" : "Moved out on") + "</span><b>" +
+      (t.status === "active" ? (t.leavingOn ? fmtDate(t.leavingOn) : "Not given") : (t.checkedOutOn ? fmtDate(t.checkedOutOn) : "—")) + "</b></div>" +
+    "</div></div>");
+  const pairs = h('<div class="pairgrid"></div>');
+  pairs.appendChild(det);
+  pairs.appendChild(st);
+  wrap.appendChild(pairs);
+
+  /* --- rent: this month first, anything older still owed, then recent months --- */
+  const myRent = db.rent.filter((x) => x.tenantId === t.id).sort((a, b) => b.month.localeCompare(a.month));
+  const owedOld = myRent.filter((x) => x.month < mk && rentBalance(x) > 0);
+  const owedOldAmt = owedOld.reduce((s2, x) => s2 + rentBalance(x), 0);
+  const thisBal = r ? rentBalance(r) : 0;
+  const rc = h('<div class="card"><div class="titlerow"><h3>Rent</h3><a class="xlink" href="#/rent">Open Rent page ›</a></div>' +
+    '<div class="rentsum">' +
+    '<div class="rs"><span>' + esc(fmtMonth(mk)) + '</span><b class="' + (thisBal > 0 ? "badtext" : "goodtext") + '">' +
+      (!r ? "—" : thisBal > 0 ? fmtINR(thisBal) + " not paid" : "Paid " + fmtINR(paid)) + "</b>" +
+      (r && thisBal > 0 && isOverdue(r) ? '<small class="badtext">Late</small>' : "") + "</div>" +
+    '<div class="rs"><span>Earlier months</span><b class="' + (owedOldAmt ? "badtext" : "goodtext") + '">' + (owedOldAmt ? fmtINR(owedOldAmt) + " still owed" : "Nothing owed") + "</b>" +
+      (owedOld.length ? "<small>" + owedOld.map((x) => esc(monthShortName(x.month))).join(", ") + "</small>" : "") + "</div>" +
+    '<div class="rs"><span>Total to collect</span><b class="' + (thisBal + owedOldAmt ? "badtext" : "goodtext") + '">' + fmtINR(thisBal + owedOldAmt) + "</b></div>" +
+    "</div>" +
+    (myRent.length ? '<table class="renthist"><thead><tr><th>Month</th><th>Rent</th><th>Paid</th><th>Status</th></tr></thead><tbody>' +
+      myRent.slice(0, 6).map((x) => {
+        const bal = rentBalance(x);
+        return "<tr><td>" + esc(fmtMonth(x.month)) + "</td><td>" + fmtINR(x.due) + "</td><td>" + fmtINR(Number(x.paidAmount) || 0) + "</td><td>" +
+          (bal > 0 ? pill(fmtINR(bal) + " due", "bad") : pill("Paid", "good")) + "</td></tr>";
+      }).join("") + "</tbody></table>" : '<p class="mutetext">No rent records yet.</p>') +
+    '<div class="actions"></div></div>');
+  // the oldest unpaid month first: money is collected in order
+  const payable = owedOld.length ? owedOld[owedOld.length - 1] : (thisBal > 0 ? r : null);
+  if (t.status === "active" && payable && typeof payForm === "function") {
+    rc.querySelector(".actions").appendChild(btn("Record payment" + (payable.month !== mk ? " for " + fmtMonth(payable.month) : ""), () => payForm(payable, () => render()), "primary"));
+  }
+  wrap.appendChild(rc);
+
   /* --- what still needs doing: one clear list, each with its button --- */
   const todo = [];
   if (!t.photoPath) todo.push(["Add a photo", () => head.querySelector(".photobtn").click()]);
@@ -925,8 +982,7 @@ function tenantProfile(root, id) {
   }
 
   /* --- money + checks --- */
-  const checks = h('<div class="card"><h3>Rent and checks</h3><div class="kv">' +
-    "<div><span>Rent " + esc(fmtMonth(mk)) + "</span><b class=\"" + (paid >= due ? "goodtext" : "badtext") + '">' + (paid >= due ? "Paid " + fmtINR(paid) : "Not paid · " + fmtINR(due - paid) + " due") + ' · <a href="#/rent">open rent</a></b></div>' +
+  const checks = h('<div class="card"><h3>ID checks and papers</h3><div class="kv">' +
     "<div><span>Aadhaar</span><b>" + verifPill(t.aadhaarStatus) + (t.aadhaarLast4 ? " ending " + esc(t.aadhaarLast4) : "") + (t.aadhaarCheckedAt ? '<br><small class="mutetext">decided ' + esc(fmtDateTime(t.aadhaarCheckedAt)) + "</small>" : "") + "</b></div>" +
     "<div><span>Police verification</span><b>" + verifPill(t.policeStatus) + (t.policeRef ? " · " + esc(t.policeRef) : "") + (t.policeCheckedAt ? '<br><small class="mutetext">decided ' + esc(fmtDateTime(t.policeCheckedAt)) + "</small>" : "") + "</b></div>" +
     "<div><span>Agreement</span><b>" + (ag ? pill("Made", "good") : pill("Not made", "warn")) + (hasDoc("agreement") ? " " + pill("Signed copy saved", "good") : "") + "</b></div>" +
@@ -935,27 +991,13 @@ function tenantProfile(root, id) {
   // each line opens what it is about — no second row of the same buttons
   const kvRows = checks.querySelectorAll(".kv > div");
   const tapRow = (i, fn) => { const el = kvRows[i]; if (!el) return; el.classList.add("tap"); el.setAttribute("role", "button"); el.tabIndex = 0; el.addEventListener("click", (e) => { if (e.target.closest("a")) return; fn(); }); };
-  tapRow(1, () => aadhaarCheckFlow(t));
-  tapRow(2, () => verifyForm(t, () => render()));
-  tapRow(3, () => agreementForm(t, ag, () => render()));
-  if (!t.consentAt) tapRow(4, () => { save("tenants", Object.assign({}, t, { consentAt: nowISO() }), "update", "Consent recorded: " + t.name); render(); });
+  tapRow(0, () => aadhaarCheckFlow(t));
+  tapRow(1, () => verifyForm(t, () => render()));
+  tapRow(2, () => agreementForm(t, ag, () => render()));
+  if (!t.consentAt) tapRow(3, () => { save("tenants", Object.assign({}, t, { consentAt: nowISO() }), "update", "Consent recorded: " + t.name); render(); });
   const ca = checks.querySelector(".actions");
   if (owner) ca.appendChild(btn("Mark verified / not verified by hand", () => verifyForm(t, () => render()), "small ghost"));
   wrap.appendChild(checks);
-
-  /* --- personal details --- */
-  const g = { m: "Male", f: "Female", o: "Other" }[t.gender] || "";
-  const det = h('<div class="card"><h3>Details</h3><div class="kv">' +
-    "<div><span>Staying since</span><b>" + fmtDate(t.joinedOn) + "</b></div>" +
-    "<div><span>Date of birth</span><b>" + (t.dob ? fmtDate(t.dob) : "—") + (g ? " · " + g : "") + "</b></div>" +
-    "<div><span>Email</span><b>" + (t.email ? '<a href="mailto:' + esc(t.email) + '">' + esc(t.email) + "</a>" : "—") + "</b></div>" +
-    "<div><span>Work / college</span><b>" + esc(t.workOrCollege || "—") + "</b></div>" +
-    "<div><span>Home address</span><b>" + esc(t.homeAddress || "—") + "</b></div>" +
-    "<div><span>Emergency contact</span><b>" + (t.emergencyName || t.emergencyPhone ? esc(t.emergencyName || "") + (t.emergencyPhone ? ' · <a href="tel:' + esc(t.emergencyPhone) + '">' + esc(t.emergencyPhone) + "</a>" : "") : "—") + "</b></div>" +
-    (t.notes ? "<div><span>Notes</span><b>" + esc(t.notes) + "</b></div>" : "") +
-    '</div><div class="actions"></div></div>');
-  det.querySelector(".actions").appendChild(btn("Edit details", () => tenantForm(t, () => render())));
-  wrap.appendChild(det);
 
   /* --- documents --- */
   const dc = h('<div class="card"><div class="titlerow"><h3>Documents (' + docs.length + ')</h3></div><div class="doclist"></div><div class="actions"></div></div>');
@@ -981,6 +1023,8 @@ function tenantProfile(root, id) {
   wrap.appendChild(more);
   root.appendChild(wrap);
 }
+
+function monthShortName(mk) { return new Date(mk + "-01T00:00:00").toLocaleDateString("en-IN", { month: "short", year: "numeric" }); }
 
 /* Notice: the day a tenant plans to leave. They stay active until checked out. */
 function noticeForm(t, done) {
