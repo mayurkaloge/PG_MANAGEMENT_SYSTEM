@@ -20,14 +20,16 @@ function signOutAndReload() {
 function loginHero() {
   return h('<section class="login-hero" aria-label="About PG Manager">' +
     '<div class="lh-brand"><img src="logo.svg" alt="" width="56" height="56"><span>PG Manager</span></div>' +
-    '<h1 class="lh-title">Run your PGs from one place</h1>' +
-    '<p class="lh-sub">Rent, rooms, tenants and staff, for owners and managers.</p>' +
+    '<div class="lh-body"><h1 class="lh-title">Your PGs run right,<br>even when you are not there.</h1>' +
+    '<p class="lh-sub">Every rupee, bed and meter reading is recorded with who did it and when.</p>' +
     '<ul class="lh-points">' +
-    "<li><b>Rent</b><span>Who has paid, who is late, with proof of every payment</span></li>" +
-    "<li><b>Rooms and beds</b><span>Empty beds across all your PGs at a glance</span></li>" +
-    "<li><b>Tenants</b><span>Profile, Aadhaar check, agreement and documents</span></li>" +
-    "<li><b>Electricity</b><span>Meter photos from the phone, checked by the owner</span></li>" +
-    "</ul></section>");
+    '<li><span class="lp-i" aria-hidden="true">₹</span><span class="lp-t"><b>Rent comes straight to you</b><span>UPI to the owner, a receipt for every payment, late payers listed for you.</span></span></li>' +
+    '<li><span class="lp-i" aria-hidden="true">🔒</span><span class="lp-t"><b>No silent edits</b><span>Every change keeps who and when. Nobody can erase the history, not even a manager.</span></span></li>' +
+    '<li><span class="lp-i" aria-hidden="true">📷</span><span class="lp-t"><b>Meter readings with photo proof</b><span>Taken in the room, approved only by you.</span></span></li>' +
+    '<li><span class="lp-i" aria-hidden="true">🛡️</span><span class="lp-t"><b>Managers work, you stay in control</b><span>Give each manager their PGs. Switch off access in one tap.</span></span></li>' +
+    "</ul></div>" +
+    '<p class="lh-foot">Real Aadhaar check by QR · Works on any phone · Keeps working when the internet drops</p>' +
+    "</section>");
 }
 function renderLogin(root, notice) {
   document.body.classList.add("signed-out");
@@ -38,7 +40,7 @@ function renderLogin(root, notice) {
   const wrap = outer.querySelector(".login-card"); // everything goes inside the one card
   wrap.appendChild(h('<div class="login-brand"><img src="logo.svg" alt="" width="64" height="64"><div><div class="lb-name">PG Manager</div>' +
     '<div class="lb-tag">Rent, rooms and tenants in one place</div></div></div>'));
-  wrap.appendChild(h('<h2>Sign in</h2>'));
+  wrap.appendChild(h('<div class="login-head"><h2>Welcome back</h2><p>Sign in to see your PGs.</p></div>'));
   if (notice) wrap.appendChild(h('<div class="login-notice">' + esc(notice) + "</div>"));
   if (!pgmConfigured()) {
     wrap.appendChild(h(
