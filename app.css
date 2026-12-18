@@ -737,3 +737,22 @@ label small, .field small { font-size: var(--fs-xs); font-weight: 400; color: va
   body.has-bottomnav #tabs button { font-size: var(--fs-sm); padding: 8px 10px; }
   body.has-bottomnav #tabs button .ni { display: none; }
 }
+/* laptop header search: sits in the middle of the bar and blends into it
+   (see-through on the green), turns white when you click into it */
+@media (min-width: 860px) {
+  .app-header .gsbar {
+    flex: 1 1 auto; max-width: 680px; margin: 0 auto; min-height: 46px; padding: 0 14px 0 16px;
+    background: rgba(255,255,255,.14); color: var(--brand-ink);
+    border: 1px solid rgba(255,255,255,.32); border-radius: 999px;
+    transition: background .15s, border-color .15s;
+  }
+  .app-header .gsbar:hover { background: rgba(255,255,255,.2); }
+  .app-header .gsbar input { color: inherit; }
+  .app-header .gsbar input::placeholder { color: inherit; opacity: .85; }
+  .app-header .gsbar .ico { opacity: .9; }
+  .app-header .gsbar .gskey { color: inherit; border-color: rgba(255,255,255,.45); opacity: .85; }
+  .app-header .gsbar:focus-within { background: var(--card); color: var(--ink); border-color: var(--card); }
+  .app-header .gsbar:focus-within input::placeholder { color: var(--mute); opacity: 1; }
+  .app-header .gsbar .gsdrop { border-radius: var(--r-lg); top: calc(100% + 8px); }
+  .hbrand { margin-right: 24px; }
+}
