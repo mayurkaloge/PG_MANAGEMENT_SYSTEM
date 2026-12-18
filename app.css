@@ -633,3 +633,74 @@ body.has-bottomnav #tabs button.active { color: var(--brand-strong); }
 .profilehead .actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .kvline .d { color: var(--mute); font-size: var(--fs-xs); white-space: nowrap; }
 label small, .field small { font-size: var(--fs-xs); font-weight: 400; color: var(--mute); }
+
+/* =========================================================
+   Header search bar + laptop layout (menus across the top)
+   ========================================================= */
+.hbrand { display: none; align-items: center; gap: 10px; color: inherit; text-decoration: none; font: 700 20px "Outfit", "Inter", sans-serif; white-space: nowrap; flex: none; }
+.hbrand img { background: #fff; padding: 2px; border-radius: 10px; }
+.nl-desk { display: none; }
+.app-header .hsignout { margin-left: 8px; background: rgba(255,255,255,.14); color: inherit; border: 1px solid rgba(255,255,255,.4); box-shadow: none; }
+
+.gsbar { position: relative; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px 0 12px;
+  background: var(--card); color: var(--ink); border-radius: var(--r-md); border: 2px solid transparent; }
+.gsbar:focus-within { border-color: var(--accent); }
+.gsbar .ico { font-size: 16px; opacity: .7; flex: none; }
+.gsbar input { flex: 1 1 auto; min-width: 0; height: 40px; border: 0; outline: none; background: transparent; color: var(--ink);
+  font: 400 var(--fs-md) "Inter", sans-serif; padding: 0; }
+.gsbar input::placeholder { color: var(--mute); }
+.gsbar input::-webkit-search-cancel-button { cursor: pointer; }
+.gskey { flex: none; font: 600 12px "Inter", sans-serif; color: var(--mute); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; }
+.gsbar:focus-within .gskey { display: none; }
+.gsdrop { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60; max-height: min(70vh, 540px); overflow: auto;
+  padding: 6px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md);
+  box-shadow: 0 12px 32px rgba(0,0,0,.18); }
+.gsdrop[hidden] { display: none; }
+.gsdrop .gs-group { margin: 8px 8px 4px; }
+.gsdrop .gs-group:first-child { margin-top: 4px; }
+.gsdrop .gs-item { flex-direction: row; align-items: center; gap: 10px; border: 0; margin: 0; padding: 8px 10px; min-height: 48px; }
+.gsdrop .gs-item.on { background: var(--brand-soft); }
+.gsdrop .gs-item .gi { width: 26px; text-align: center; font-size: 18px; flex: none; }
+.gsdrop .gs-item .gt { display: flex; flex-direction: column; min-width: 0; }
+.gsdrop .gs-item .t, .gsdrop .gs-item .d { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gs-none { padding: 14px 10px; color: var(--mute); }
+
+/* phone and small tablet: bottom bar, search on its own full-width line */
+@media (max-width: 859px) {
+  .desk-only { display: none !important; }
+  .app-header .row1 { flex-wrap: wrap; row-gap: 8px; }
+  #pgTitle { flex: 1 1 0; }
+  .gsbar { order: 10; flex: 1 0 100%; }
+  .gskey { display: none; }
+}
+
+/* laptop / desktop: every section as a tab along the top (presentations) */
+@media (min-width: 860px) {
+  .mob-only { display: none !important; }
+  .hbrand { display: flex; }
+  #pgTitle { display: none; } /* the logo + tabs say where you are */
+  body.role-tenant #pgTitle { display: block; }
+  .app-header { padding: 12px 24px 10px; }
+  .app-header .row1, body.has-bottomnav #tabs { max-width: 1320px; margin-left: auto; margin-right: auto; }
+  .app-header .row1 { gap: 14px; }
+  .gsbar { flex: 1 1 auto; max-width: 640px; margin-right: auto; }
+  .app-header .row1 .scopepick { max-width: 260px; }
+  body.has-bottomnav { padding-bottom: 0; }
+  body.has-bottomnav #tabs {
+    position: static; display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 4px;
+    padding: 12px 0 2px; background: none; border: 0; box-shadow: none; overflow: visible;
+  }
+  body.has-bottomnav #tabs button {
+    flex: 0 0 auto; flex-direction: row; gap: 5px; min-width: 0; min-height: 40px; padding: 8px 11px;
+    background: rgba(255,255,255,.12); color: var(--brand-ink); border-radius: 999px;
+    font: 600 var(--fs-sm) "Inter", sans-serif;
+  }
+  body.has-bottomnav #tabs button:hover { background: rgba(255,255,255,.22); }
+  body.has-bottomnav #tabs button .ni { display: none; } /* words only: the whole menu fits one row */
+  body.has-bottomnav #tabs button.active { background: var(--card); color: var(--ink); }
+  body.has-bottomnav #tabs button .bubble { position: static; }
+  #tabs button.has-desk-label .nl { display: none; }
+  #tabs button.has-desk-label .nl-desk { display: inline; }
+  main { max-width: 1320px; padding: 20px 24px 60px; }
+}
+@media print { .gsbar, .hbrand { display: none !important; } }

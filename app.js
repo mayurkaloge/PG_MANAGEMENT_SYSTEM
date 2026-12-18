@@ -199,8 +199,10 @@ let signedIn = false;
 /* auth.js flips this once the profile is confirmed; render() gates on it. */
 function setSignedIn(v) { signedIn = !!v; }
 
-/* Bottom bar: Home · Rent · Tenants · PGs · More. Big, thumb-reachable,
-   always the same five, so nobody has to hunt through a row of tabs. */
+/* Menus. Laptop (wide screen): every section as a tab across the top, so a
+   presentation shows the whole app at a glance. Phone: the same nav becomes
+   a bottom bar of the four daily things + "More". One list of buttons; CSS
+   picks which ones show (.desk-only / .mob-only). */
 function moreCounts() {
   const c = {};
   c.complaints = db.complaints.filter((x) => x.status !== "resolved").length;
@@ -208,6 +210,7 @@ function moreCounts() {
   c.electricity = db.readings.filter((x) => x.status === "flagged").length;
   return c;
 }
+const DESK_LABELS = { report: "Report", money: "Money" };
 function renderNav() {
   const nav = document.getElementById("tabs");
   nav.innerHTML = "";
@@ -218,14 +221,19 @@ function renderNav() {
   const extra = all.filter((id) => primary.indexOf(id) < 0);
   document.body.classList.toggle("has-bottomnav", primary.length > 0);
   if (!primary.length) return;
-  const items = primary.concat(extra.length ? ["more"] : []);
+  const items = all.concat(extra.length ? ["more"] : []);
   const counts = moreCounts();
   items.forEach((id) => {
     const on = id === currentTab || (id === "more" && extra.indexOf(currentTab) >= 0);
-    const b = h('<button data-tab="' + id + '"><span class="ni" aria-hidden="true">' + esc(ROUTES.NAV_ICONS[id] || "") + '</span><span class="nl">' + esc(ROUTES.NAV_LABELS[id] || id) + "</span></button>");
+    const label = ROUTES.NAV_LABELS[id] || id;
+    const b = h('<button data-tab="' + id + '"><span class="ni" aria-hidden="true">' + esc(ROUTES.NAV_ICONS[id] || "") + "</span>" +
+      '<span class="nl">' + esc(label) + "</span>" +
+      (DESK_LABELS[id] ? '<span class="nl-desk">' + esc(DESK_LABELS[id]) + "</span>" : "") + "</button>");
+    if (DESK_LABELS[id]) b.classList.add("has-desk-label");
+    if (id === "more") b.classList.add("mob-only");
+    else if (extra.indexOf(id) >= 0) b.classList.add("desk-only");
     if (on) { b.classList.add("active"); b.setAttribute("aria-current", "page"); }
-    let n = 0;
-    if (id === "more") n = extra.reduce((s, x) => s + (counts[x] || 0), 0);
+    const n = id === "more" ? extra.reduce((s, x) => s + (counts[x] || 0), 0) : (counts[id] || 0);
     if (n) b.appendChild(h('<span class="bubble">' + n + "</span>"));
     b.addEventListener("click", () => { location.hash = "#/" + id; });
     nav.appendChild(b);
@@ -267,12 +275,12 @@ function renderUserChip() {
   if (!profile) return;
   const label = { owner: "Owner", manager: "Manager", tenant: "Tenant" }[profile.role] || profile.role;
   const chip = h('<span id="userChip" class="user-chip">' + esc(label) + "</span>");
-  // tenants have no "More" page: their sign-out stays in the header
-  if (profile.role === "tenant") {
-    const b = h(' <button class="btn small" id="signOutBtn">Sign out</button>');
-    b.addEventListener("click", signOutAndReload);
-    chip.appendChild(b);
-  }
+  // tenants have no "More" page, and a laptop shows no "More" tab: sign-out
+  // sits in the header there (on a phone, staff find it on "More")
+  const b = h(' <button class="btn small hsignout" id="hdrSignOut">Sign out</button>');
+  if (profile.role !== "tenant") b.classList.add("desk-only");
+  b.addEventListener("click", signOutAndReload);
+  chip.appendChild(b);
   document.querySelector(".app-header .row1").appendChild(chip);
 }
 
@@ -302,7 +310,9 @@ function render() {
   setTimeout(() => window.scrollTo(0, keepY != null ? keepY : (scrollMem[pageKey] || 0)), 0);
   view.innerHTML = "";
   const profile = api.cachedProfile();
+  document.body.classList.toggle("role-tenant", !!(signedIn && profile && profile.role === "tenant"));
   if (!signedIn || !profile) {
+    document.body.classList.remove("has-bottomnav");
     document.getElementById("tabs").innerHTML = "";
     const chip = document.getElementById("userChip");
     if (chip) chip.remove();
@@ -315,7 +325,7 @@ function render() {
   const routeArgs = parts.slice(1);
   renderNav();
   renderUserChip();
-  renderScopePicker(); renderSearchButton();
+  renderScopePicker(); renderSearchBar();
   if (currentTab === "join") { // an invite link opened while already signed in
     const c = h('<div class="card"><h2>You are already signed in</h2><p class="sub">This link is for a new manager. Sign out first if you want to use it on this phone.</p>' +
       '<div class="actions"><button class="btn primary">Sign out</button><a class="btn" href="#/dash">Go to Home</a></div></div>');

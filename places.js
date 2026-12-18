@@ -83,7 +83,9 @@ function renderScopePicker() {
   const header = document.querySelector(".app-header");
   // same row as the page title: saves a whole row on every screen
   const row = header.querySelector(".row1");
-  row.insertBefore(sel, document.getElementById("pgTitle").nextSibling);
+  // after the search bar when it is there (laptop: brand · search · PG · you)
+  const anchor = document.getElementById("gsWrap") || document.getElementById("pgTitle");
+  row.insertBefore(sel, anchor.nextSibling);
 }
 
 /* ---------- per-page memory: search text, filter, sort, open rows ---------- */
@@ -1160,88 +1162,4 @@ document.addEventListener("click", (e) => {
   if (a) e.stopPropagation();
 }, true);
 
-/* =========================================================
-   Search from any page: 🔍 in the header (or press "/").
-   Finds tenants (also moved-out), PGs, rooms, beds, enquiries,
-   staff and complaints — inside the PG chosen in the switcher.
-   ========================================================= */
-function globalResults(q) {
-  const out = [];
-  if (!norm(q)) return out;
-  const add = (group, label, sub, href) => out.push({ group, label, sub, href });
-  db.tenants.forEach((t) => {
-    const pl = tenantPlace(t);
-    if (matches(q, t.name, t.phone, t.email, t.aadhaarLast4 && "aadhaar " + t.aadhaarLast4))
-      add("Tenants", t.name, (t.status === "active" ? (pl.bed ? bedName(pl.bed) : "no bed") : "moved out") + " · " + (t.phone || ""), "#/tenants/" + t.id);
-  });
-  db.properties.forEach((p) => { if (matches(q, p.name, p.address)) add("PGs", p.name, p.address || "", "#/properties/" + p.id); });
-  db.rooms.forEach((r) => {
-    if (matches(q, r.name, displayName("properties", r.propId) + r.name))
-      add("Rooms", r.name, displayName("properties", r.propId) + " · " + bedsOfRoom(r.id).length + " beds", "#/properties/" + r.propId + "/" + r.id);
-  });
-  db.beds.forEach((b) => {
-    const r = byId("rooms", b.roomId);
-    if (!r) return;
-    if (norm(q).length >= 2 && matches(q, r.name + b.label, r.name + " " + b.label, "bed" + r.name + b.label))
-      add("Beds", bedName(b), ({ occupied: "Occupied", empty: "Empty", repair: "Under repair" })[bedState(b)] || "", "#/properties/" + r.propId + "/" + r.id);
-  });
-  (db.bookings || []).forEach((b) => { if (matches(q, b.name, b.phone)) add("Enquiries", b.name, (BOOKING_WORDS[b.status] || b.status || "") + (b.phone ? " · " + b.phone : ""), "#/bookings/" + b.id); });
-  (db.staff || []).forEach((s) => { if (matches(q, s.name, s.phone, s.role)) add("Staff", s.name, s.role || "", "#/staff"); });
-  (db.complaints || []).forEach((c) => { if (matches(q, c.title, c.details)) add("Complaints", c.title, c.status || "", "#/complaints"); });
-  return out;
-}
-
-function openGlobalSearch() {
-  const box = h('<div class="gsearch"><div class="mhead"><h2>Search</h2><button type="button" class="iconbtn x" style="background:var(--brand-soft);color:var(--brand)">✕</button></div>' +
-    '<input type="search" class="gs-input" placeholder="Name, mobile, room, PG…" autocomplete="off" enterkeyhint="search">' +
-    (pgScope && scopeValid() ? '<p class="mutetext gs-scope">Searching in ' + esc(displayName("properties", pgScope)) + ' only · <a href="#" class="gs-all">search all PGs</a></p>' : "") +
-    '<div class="gs-results"></div></div>');
-  const inp = box.querySelector("input");
-  const res = box.querySelector(".gs-results");
-  let all = false;
-  const paint = () => {
-    const q = inp.value;
-    res.innerHTML = "";
-    if (!norm(q)) { res.appendChild(h('<p class="mutetext">Type a tenant name, mobile number, room (e.g. 101) or PG name.</p>')); return; }
-    let list;
-    if (all) list = globalResults(q); else withScope(() => { list = globalResults(q); });
-    if (!list.length) { res.appendChild(h('<p class="mutetext">Nothing found for “' + esc(q) + '”.</p>')); return; }
-    let group = "";
-    list.slice(0, 60).forEach((it) => {
-      if (it.group !== group) { group = it.group; res.appendChild(h('<div class="gs-group">' + esc(group) + "</div>")); }
-      const a = h('<a class="gs-item" href="' + esc(it.href) + '"><span class="t">' + esc(it.label) + '</span><span class="d">' + esc(it.sub) + "</span></a>");
-      a.addEventListener("click", () => closeModal());
-      res.appendChild(a);
-    });
-    if (list.length > 60) res.appendChild(h('<p class="mutetext">Showing 60 of ' + list.length + " — type more to narrow down.</p>"));
-  };
-  inp.addEventListener("input", paint);
-  inp.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { const first = res.querySelector(".gs-item"); if (first) { first.click(); location.hash = first.getAttribute("href"); } }
-  });
-  const allLink = box.querySelector(".gs-all");
-  if (allLink) allLink.addEventListener("click", (e) => { e.preventDefault(); all = true; allLink.parentNode.remove(); paint(); inp.focus(); });
-  box.querySelector(".x").addEventListener("click", closeModal);
-  openModal(box);
-  paint();
-  setTimeout(() => inp.focus(), 50);
-}
-function renderSearchButton() {
-  const prof = currentProfile();
-  let b = document.getElementById("gsBtn");
-  if (!prof || prof.role === "tenant") { if (b) b.remove(); return; }
-  if (b) return;
-  b = h('<button class="iconbtn" id="gsBtn" title="Search everything" aria-label="Search everything">🔍</button>');
-  b.addEventListener("click", openGlobalSearch);
-  const theme = document.getElementById("themeBtn");
-  theme.parentNode.insertBefore(b, theme);
-}
-document.addEventListener("keydown", (e) => {
-  if (e.key !== "/" || e.ctrlKey || e.metaKey) return;
-  const tag = (e.target && e.target.tagName) || "";
-  if (/INPUT|TEXTAREA|SELECT/.test(tag) || document.querySelector(".overlay")) return;
-  const prof = currentProfile();
-  if (!prof || prof.role === "tenant") return;
-  e.preventDefault();
-  openGlobalSearch();
-});
+/* Search from any page: the bar in the header lives in search.js. */

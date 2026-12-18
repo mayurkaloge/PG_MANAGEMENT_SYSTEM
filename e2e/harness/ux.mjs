@@ -27,7 +27,7 @@ export async function horizontalScroll(page) {
 
 export async function navTapTargets(page, minPx) {
   const buttons = await page.evaluate((min) => {
-    return [...document.querySelectorAll("#tabs button")].map((b) => {
+    return [...document.querySelectorAll("#tabs button")].filter((b) => b.offsetParent !== null).map((b) => {
       const r = b.getBoundingClientRect();
       return {
         label: b.textContent.trim(),

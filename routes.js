@@ -62,7 +62,7 @@ const PRIMARY_NAV = {
 };
 const NAV_ICONS = {
   dash: "🏠", report: "📊", camera: "📷", properties: "🏢", bookings: "📝", tenants: "👥", rent: "₹",
-  electricity: "⚡", meals: "🍽️", complaints: "🔧", staff: "🧑‍🍳", money: "📊", history: "🕘", settings: "⚙️", managers: "🧑‍💼", more: "☰",
+  electricity: "⚡", meals: "🍽️", complaints: "🔧", staff: "🧑‍🍳", money: "💰", history: "🕘", settings: "⚙️", managers: "🧑‍💼", more: "☰",
 };
 const NAV_HELP = {
   camera: "Tenant attendance by face", report: "Month summary to share or print", bookings: "People asking for a bed", electricity: "Meter photos and bills",
