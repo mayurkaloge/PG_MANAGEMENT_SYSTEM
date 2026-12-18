@@ -960,3 +960,10 @@ body.signed-out .login-card input:-webkit-autofill { -webkit-box-shadow: 0 0 0 4
   .lh-points li { padding: 10px 12px; }
   .lh-points { margin-top: 20px; }
 }
+
+/* Netlify's free-plan badge (fixed, bottom right) sat on top of the phone menu.
+   Keep it visible, but lift it to just above the menu and leave room for it. */
+@media (max-width: 859px) {
+  body.has-bottomnav #nl-badge-frame { bottom: calc(72px + env(safe-area-inset-bottom)) !important; }
+  body.has-bottomnav { padding-bottom: calc(76px + 52px + env(safe-area-inset-bottom)); }
+}
