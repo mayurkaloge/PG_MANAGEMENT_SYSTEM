@@ -19,7 +19,6 @@ function signOutAndReload() {
    A laptop shows it as the left half; a phone, as a band above the card. */
 function loginHero() {
   return h('<section class="login-hero" aria-label="About PG Manager">' +
-    '<div class="lh-brand"><img src="logo.svg" alt="" width="56" height="56"><span>PG Manager</span></div>' +
     '<div class="lh-body"><h1 class="lh-title">Your PGs run right,<br>even when you are not there.</h1>' +
     '<p class="lh-sub">Every rupee, bed and meter reading is recorded with who did it and when.</p>' +
     '<ul class="lh-points">' +

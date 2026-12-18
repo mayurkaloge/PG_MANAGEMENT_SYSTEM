@@ -922,7 +922,7 @@ body.signed-out .login-wrap { max-width: none; margin: 0; min-height: 100vh; dis
               linear-gradient(160deg, #2f7d6d 0%, #1f5a4e 100%); }
 .lh-brand { display: flex; align-items: center; gap: 12px; font: 700 22px "Outfit", "Inter", sans-serif; }
 .lh-brand img { background: #fff; padding: 3px; border-radius: 14px; }
-.lh-title { font: 700 26px/1.2 "Outfit", "Inter", sans-serif; margin: 22px 0 10px; letter-spacing: -.3px; }
+.lh-title { font: 700 26px/1.2 "Outfit", "Inter", sans-serif; margin: 0 0 10px; letter-spacing: -.3px; }
 .lh-sub { margin: 0; opacity: .9; font-size: var(--fs-md); line-height: 1.5; }
 .lh-points { display: none; list-style: none; padding: 0; margin: 32px 0 0; gap: 12px; }
 .lh-points li { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border-radius: 14px;
@@ -934,7 +934,7 @@ body.signed-out .login-wrap { max-width: none; margin: 0; min-height: 100vh; dis
 .lh-foot { display: none; margin: 28px 0 0; font-size: var(--fs-xs); opacity: .8; letter-spacing: .2px; }
 
 body.signed-out .login-card { position: relative; align-self: center; width: calc(100% - 32px); max-width: 440px; margin: -22px 16px 24px; padding: 24px 20px; }
-body.signed-out .login-card .login-brand { display: none; } /* the green side already says who we are */
+body.signed-out .login-card .login-brand { margin-bottom: 22px; } /* who we are sits with the sign-in; the green side is the pitch */
 .login-head h2 { margin: 0 0 4px; font-size: 26px; }
 .login-head p { margin: 0 0 18px; color: var(--mute); }
 body.signed-out .login-card .field label { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
@@ -947,7 +947,7 @@ body.signed-out .login-card input:-webkit-autofill { -webkit-box-shadow: 0 0 0 4
   body.signed-out .login-wrap { flex-direction: row; align-items: stretch; background: var(--card); }
   .login-hero { flex: 0 0 52%; display: flex; flex-direction: column; padding: 40px clamp(32px, 5vw, 88px); }
   .lh-body { flex: 1; display: flex; flex-direction: column; justify-content: center; max-width: 620px; }
-  .lh-title { font-size: clamp(32px, 2.8vw, 44px); margin-top: 24px; }
+  .lh-title { font-size: clamp(32px, 2.8vw, 44px); margin-top: 0; }
   .lh-sub { font-size: var(--fs-lg); max-width: 520px; }
   .lh-points { display: grid; grid-template-columns: 1fr 1fr; }
   .lh-foot { display: block; }
@@ -958,6 +958,5 @@ body.signed-out .login-card input:-webkit-autofill { -webkit-box-shadow: 0 0 0 4
 }
 @media (min-width: 860px) and (max-height: 720px) {
   .lh-points li { padding: 10px 12px; }
-  .lh-title { margin-top: 12px; }
   .lh-points { margin-top: 20px; }
 }
