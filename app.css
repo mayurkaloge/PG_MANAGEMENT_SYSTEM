@@ -756,3 +756,34 @@ label small, .field small { font-size: var(--fs-xs); font-weight: 400; color: va
   .app-header .gsbar .gsdrop { border-radius: var(--r-lg); top: calc(100% + 8px); }
   .hbrand { margin-right: 24px; }
 }
+
+/* =========================================================
+   Laptop header as three layers:
+   1 green bar (logo, search, account) · 2 white menu bar ·
+   3 light strip (Back, page name, which PG)
+   ========================================================= */
+@media (min-width: 860px) {
+  :root { --hpad: clamp(16px, 2.5vw, 48px); }
+  .app-header { padding: 12px var(--hpad) 0; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
+  body.has-bottomnav #tabs {
+    margin: 12px calc(-1 * var(--hpad)) 0; padding: 8px var(--hpad);
+    background: var(--card); border-bottom: 1px solid var(--line);
+  }
+  body.has-bottomnav #tabs button { background: transparent; color: var(--ink); }
+  body.has-bottomnav #tabs button:hover { background: var(--brand-soft); }
+  body.has-bottomnav #tabs button.active { background: var(--brand); color: var(--brand-ink); }
+  /* the strip */
+  .subhead:not([hidden]) { padding: 12px var(--hpad); background: var(--bg); border-bottom: 1px solid var(--line); }
+  .subhead .phtitle { flex: 1 1 auto; }
+  .stripscope { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; color: var(--mute); font-size: var(--fs-sm); }
+  .stripscope select.pgpick {
+    min-height: 44px; min-width: 220px; padding: 6px 14px; border-radius: var(--r-md);
+    border: 2px solid var(--brand); background: var(--card); color: var(--brand-strong);
+    font: 700 var(--fs-md) "Inter", sans-serif; cursor: pointer;
+  }
+  .stripscope.one select.pgpick { border-color: var(--accent); background: var(--warn-soft); color: var(--accent-strong); }
+  main { padding-top: 16px; }
+  /* one PG picker on a laptop: the strip's */
+  #pgScope { display: none !important; }
+  #view .toolrow .pgpick { display: none; }
+}

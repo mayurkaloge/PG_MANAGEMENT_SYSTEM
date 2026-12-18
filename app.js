@@ -272,14 +272,24 @@ function renderBackButton(tab, args) {
   b.dataset.up = parentOf(tab, args);
   b.hidden = tab === "dash";
   // laptop: Back and the page name sit on their own light strip under the menu
+  // laptop: Back, the page name and WHICH PG you are looking at, on their
+  // own light strip under the menu (the PG choice is too important to hide)
   const ph = document.getElementById("pagehead");
   ph.innerHTML = "";
-  ph.hidden = tab === "dash";
-  if (ph.hidden) return;
-  const pb = h('<button type="button" class="btn small backlink"><span aria-hidden="true">‹</span> Back</button>');
-  pb.addEventListener("click", () => b.click());
-  ph.appendChild(pb);
+  ph.hidden = false;
+  if (tab !== "dash") {
+    const pb = h('<button type="button" class="btn small backlink"><span aria-hidden="true">‹</span> Back</button>');
+    pb.addEventListener("click", () => b.click());
+    ph.appendChild(pb);
+  }
   ph.appendChild(h('<h2 class="phtitle">' + esc(ROUTES.NAV_LABELS[tab] || "") + "</h2>"));
+  const pick = typeof pgPick === "function" ? pgPick() : null;
+  if (pick) {
+    const lab = h('<label class="stripscope"><span>Showing</span></label>');
+    lab.appendChild(pick);
+    if (scopeValid()) lab.classList.add("one");
+    ph.appendChild(lab);
+  }
 }
 
 /* "More": everything used less often, as big labelled tiles, plus the account. */
