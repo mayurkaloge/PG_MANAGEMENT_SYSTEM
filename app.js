@@ -405,6 +405,7 @@ function render() {
   view.innerHTML = "";
   const profile = api.cachedProfile();
   document.body.classList.toggle("role-tenant", !!(signedIn && profile && profile.role === "tenant"));
+  document.body.classList.toggle("signed-out", !(signedIn && profile));
   if (!signedIn || !profile) {
     document.body.classList.remove("has-bottomnav");
     const bb = document.getElementById("backBtn");

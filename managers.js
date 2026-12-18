@@ -239,7 +239,9 @@ function showInvite(inv) {
 
 /* The page a new manager lands on from the link. Not signed in yet. */
 function renderJoin(root, code) {
+  document.body.classList.add("signed-out");
   const outer = h('<div class="login-wrap"><div class="login-card card"></div></div>');
+  outer.insertBefore(loginHero(), outer.firstChild);
   const card = outer.querySelector(".login-card");
   card.appendChild(h('<div class="login-brand"><img src="logo.svg" alt="" width="64" height="64"><div><div class="lb-name">PG Manager</div>' +
     '<div class="lb-tag">Rent, rooms and tenants in one place</div></div></div>'));

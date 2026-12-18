@@ -15,10 +15,26 @@ function signOutAndReload() {
 }
 
 /* ---------- login screen ---------- */
+/* The green side of the sign-in screen: who we are and what the app does.
+   A laptop shows it as the left half; a phone, as a band above the card. */
+function loginHero() {
+  return h('<section class="login-hero" aria-label="About PG Manager">' +
+    '<div class="lh-brand"><img src="logo.svg" alt="" width="56" height="56"><span>PG Manager</span></div>' +
+    '<h1 class="lh-title">Run your PGs from one place</h1>' +
+    '<p class="lh-sub">Rent, rooms, tenants and staff, for owners and managers.</p>' +
+    '<ul class="lh-points">' +
+    "<li><b>Rent</b><span>Who has paid, who is late, with proof of every payment</span></li>" +
+    "<li><b>Rooms and beds</b><span>Empty beds across all your PGs at a glance</span></li>" +
+    "<li><b>Tenants</b><span>Profile, Aadhaar check, agreement and documents</span></li>" +
+    "<li><b>Electricity</b><span>Meter photos from the phone, checked by the owner</span></li>" +
+    "</ul></section>");
+}
 function renderLogin(root, notice) {
+  document.body.classList.add("signed-out");
   const join = (location.hash || "").match(/^#\/join\/([A-Za-z0-9]+)/);
   if (join && !notice) return renderJoin(root, join[1]);
   const outer = h('<div class="login-wrap"><div class="login-card card"></div></div>');
+  outer.insertBefore(loginHero(), outer.firstChild);
   const wrap = outer.querySelector(".login-card"); // everything goes inside the one card
   wrap.appendChild(h('<div class="login-brand"><img src="logo.svg" alt="" width="64" height="64"><div><div class="lb-name">PG Manager</div>' +
     '<div class="lb-tag">Rent, rooms and tenants in one place</div></div></div>'));

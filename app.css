@@ -909,3 +909,30 @@ label small, .field small { font-size: var(--fs-xs); font-weight: 400; color: va
 .renthist th { text-align: left; font-size: var(--fs-xs); color: var(--mute); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .renthist td { padding: 8px; border-bottom: 1px solid var(--line); }
 .renthist tr:last-child td { border-bottom: 0; }
+
+/* =========================================================
+   Sign-in screen: no app header; green story + the card
+   ========================================================= */
+body.signed-out .app-header, body.signed-out footer.credits, body.signed-out #pagehead { display: none !important; }
+body.signed-out main { max-width: none; padding: 0; }
+body.signed-out .login-wrap { max-width: none; margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+.login-hero { background: linear-gradient(160deg, var(--brand) 0%, var(--brand-strong) 100%); color: #fff; padding: 28px 22px; }
+.lh-brand { display: flex; align-items: center; gap: 12px; font: 700 22px "Outfit", "Inter", sans-serif; }
+.lh-brand img { background: #fff; padding: 3px; border-radius: 14px; }
+.lh-title { font: 700 26px/1.2 "Outfit", "Inter", sans-serif; margin: 22px 0 8px; }
+.lh-sub { margin: 0; opacity: .9; font-size: var(--fs-md); }
+.lh-points { display: none; list-style: none; padding: 0; margin: 28px 0 0; }
+.lh-points li { display: flex; flex-direction: column; gap: 2px; padding: 12px 0 12px 18px; border-left: 3px solid rgba(255,255,255,.35); margin-bottom: 10px; }
+.lh-points b { font-size: var(--fs-lg); }
+.lh-points span { opacity: .88; font-size: var(--fs-sm); }
+body.signed-out .login-card { width: auto; max-width: 440px; margin: -18px 16px 24px; align-self: center; width: calc(100% - 32px); position: relative; }
+body.signed-out .login-card .login-brand { display: none; } /* the green side already says who we are */
+@media (min-width: 860px) {
+  body.signed-out .login-wrap { flex-direction: row; align-items: stretch; }
+  .login-hero { flex: 0 0 46%; display: flex; flex-direction: column; justify-content: center; padding: 48px clamp(32px, 5vw, 88px); }
+  .lh-title { font-size: 40px; margin-top: 40px; }
+  .lh-sub { font-size: var(--fs-lg); }
+  .lh-points { display: block; }
+  body.signed-out .login-card { flex: 0 1 460px; align-self: center; margin: 0 auto; padding: 32px 30px; width: auto; }
+  body.signed-out .login-card h2 { font-size: 28px; margin-bottom: 18px; }
+}
