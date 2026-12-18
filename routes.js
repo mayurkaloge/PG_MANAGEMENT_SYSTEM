@@ -63,8 +63,8 @@ const PRIMARY_NAV = {
 /* The top menu on a laptop: the everyday sections; the rest sit on "More"
    so the menu stays short. */
 const DESK_NAV = {
-  owner: ["dash", "rent", "tenants", "properties", "bookings", "electricity", "complaints"],
-  manager: ["dash", "rent", "tenants", "properties", "bookings", "electricity", "complaints"],
+  owner: ["dash", "rent", "tenants", "properties", "bookings", "electricity", "complaints", "meals", "money"],
+  manager: ["dash", "rent", "tenants", "properties", "bookings", "electricity", "complaints", "meals"],
   tenant: [],
 };
 const NAV_ICONS = {

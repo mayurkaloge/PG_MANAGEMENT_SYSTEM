@@ -232,7 +232,7 @@ function renderNav() {
   shown.concat(rest.length ? ["more"] : []).forEach((id) => {
     const on = id === currentTab || (id === "more" && rest.indexOf(currentTab) >= 0);
     const b = h('<button data-tab="' + id + '"><span class="ni" aria-hidden="true">' + esc(ROUTES.NAV_ICONS[id] || "") + "</span>" +
-      '<span class="nl">' + esc(ROUTES.NAV_LABELS[id] || id) + "</span></button>");
+      '<span class="nl">' + esc(id === "money" ? "Money" : (ROUTES.NAV_LABELS[id] || id)) + "</span></button>");
     if (on) { b.classList.add("active"); b.setAttribute("aria-current", "page"); }
     const n = id === "more" ? rest.reduce((s, x) => s + (counts[x] || 0), 0) : (counts[id] || 0);
     if (n) b.appendChild(h('<span class="bubble">' + n + "</span>"));
@@ -271,6 +271,15 @@ function renderBackButton(tab, args) {
   }
   b.dataset.up = parentOf(tab, args);
   b.hidden = tab === "dash";
+  // laptop: Back and the page name sit on their own light strip under the menu
+  const ph = document.getElementById("pagehead");
+  ph.innerHTML = "";
+  ph.hidden = tab === "dash";
+  if (ph.hidden) return;
+  const pb = h('<button type="button" class="btn small backlink"><span aria-hidden="true">‹</span> Back</button>');
+  pb.addEventListener("click", () => b.click());
+  ph.appendChild(pb);
+  ph.appendChild(h('<h2 class="phtitle">' + esc(ROUTES.NAV_LABELS[tab] || "") + "</h2>"));
 }
 
 /* "More": everything used less often, as big labelled tiles, plus the account. */
@@ -347,6 +356,7 @@ function render() {
     document.body.classList.remove("has-bottomnav");
     const bb = document.getElementById("backBtn");
     if (bb) bb.hidden = true;
+    document.getElementById("pagehead").hidden = true;
     document.getElementById("tabs").innerHTML = "";
     const chip = document.getElementById("userChip");
     if (chip) chip.remove();
